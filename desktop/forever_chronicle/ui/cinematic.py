@@ -16,16 +16,15 @@
 - Events slide in as achievement alerts and flash a burst on the map (profession ranks too); level-ups get a large
   title. Quests are too many for alerts: where one was handed in, the game's yellow question mark pops up over the
   marker and rises away (several at once one after the other). The visual pieces are in ui/cinematic_fx.py.
-- Screenshots (option "cine_side_photos", on by default): the replay goes on while they play in a pile over the
-  right edge of the map: each flashes where it was taken and flies from there to the top of the pile under a
-  small achievement banner; the ones before go under it (up to five show), older ones fall off, and pictures
-  fade after a while. A burst of them lands SIDE_GAP apart. Big moments
-  (domain/cinematic.is_big: level-ups, dungeons and bosses, the player's own screenshots and moments) slow the
-  replay gently to SIDE_SLOW; a level-up's title shows in the middle at the same time. The camera keeps the
-  marker away from the right while pictures stand there, and the alerts drop in at the top centre.
-  A click on a picture pauses and shows it large (click or Space goes on). Option off (the earlier style): at
-  each screenshot the replay slows down and pauses, and the picture flies out from the marker as a large
-  polaroid under an achievement banner (domain/cinematic.py decides which moments).
+- Screenshots: the big ones (domain/cinematic.is_big: the kinds chosen in the settings, option "cine_big_shots",
+  level-ups by default) slow the replay down and pause it; the picture flies out from the marker as a large
+  polaroid under an achievement banner (a level-up's waits until its title has been seen). All others play
+  while the replay goes on, in two columns over the left and right edges of the map: each flashes where it was
+  taken and flies from there to the top of a column under a small achievement banner; the ones before go under
+  it (up to five a column), older ones fall off, and pictures fade after a while. A burst of them lands
+  SIDE_GAP apart. The camera keeps the marker away from a column while pictures stand there, and the alerts
+  drop in at the top centre between them. A click on a side picture pauses and shows it large (click or Space
+  goes on).
 - Deaths: the replay slows down before one and holds a moment on a dark red title while the world turns grey
   (the game's spirit world). The body is a headstone; after the release the ghost is a pale wisp and the corpse
   run a pale dotted line. Back at the body the colour returns with rising light.
@@ -43,9 +42,8 @@
   route, the map dims, the music changes to the chosen theme and credits roll with what the journey added up to
   (domain/credits.py) while the screenshots drift by.
 - Breaks without route points (logouts, long pauses) are skipped. The replay slows down shortly before each
-  screenshot it pauses for (each big one at the side) and gets back to speed afterwards. Standstills (AFK,
-  waiting) play normally, much faster or are
-  skipped (option; the moments inside them are still shown).
+  screenshot it pauses for and gets back to speed afterwards. Standstills (AFK, waiting) play normally, much
+  faster or are skipped (option; the moments inside them are still shown).
 - Music: the adventure music from the game (wow/zone_music.py: one outdoor theme after another, every other one
   from the character's people's lands, the next at the level-up that begins a new chapter), or the music chosen
   in the settings (option "cine_music").
@@ -66,7 +64,7 @@
   the wind blows at least WIND_HOLD seconds and the landing is left out; connecting flights call once.
   Every flight is flown at one steady speed along its course, FLIGHT_SPEED world map pixels a second at 4×,
   twice as fast at 8×, half as fast at 2×: a long flight takes longer than a short hop, however the game
-  recorded its points. Only screenshots and deaths slow it down; its zones do not count as visits.
+  recorded its points. Only big screenshots and deaths slow it down; its zones do not count as visits.
 - The video export (ui/cinematic_export.py) runs the same window off screen, frame by frame.
 - Opening it (the Kino page, the home screen, the Chronik) fades the window in from black (option "ui_motion").
 """
@@ -87,7 +85,7 @@ from PySide6.QtWidgets import (QGraphicsOpacityEffect, QGraphicsPathItem, QGraph
 from ..domain import credits as journey_credits
 from ..domain import daylight, maps
 from ..domain.cinematic import (GAP_SKIP, Companions, Cue, Death, Levels, Teleport, build_cues, CUE_EVENT_TYPES,
-                                death_spans, is_big, match_spans, played_time, still_spans, teleports)
+                                big_kinds, death_spans, is_big, match_spans, played_time, still_spans, teleports)
 from ..domain import event_types
 from ..domain.experience import Experience
 from ..domain.route import Route, Timeline
@@ -100,8 +98,8 @@ from .world_art import WorldArt
 from .cinematic_credits import CreditsOverlay
 from .cinematic_hud import XpBar
 from .cinematic_fx import (ARCANE_COLOR, FADE_SECONDS, GHOST_COLOR, AchievementToast, CinemaFrame, CinemaView,
-                           CloudCover, CompanionItem, MarkerItem, PhotoOverlay, Pin, PinsItem, RouteItem, SideShots,
-                           SIDE_WIDTH, SkyItem, TitleCard, clamp,
+                           CloudCover, CompanionItem, LEFT, MarkerItem, PhotoOverlay, Pin, PinsItem, RIGHT, RouteItem,
+                           SideShots, SIDE_WIDTH, SkyItem, TitleCard, clamp,
                            ease_in, ease_in_out, ease_out, geo_mix, lerp_point, scatter, smooth, with_alpha)
 from .image_loader import ImageLoader
 from .screenshots import file_exists, load_thumbnail
@@ -136,16 +134,13 @@ PHOTO_SECONDS = 5.5
 MAX_TOASTS = 3
 CONTROLS_IDLE = 2.5        # seconds without mouse movement before the controls fade out
 CONTROLS_HEIGHT = 58
-SLOW_SECONDS = 1.5         # real seconds before a screenshot in which the replay slows down
-SLOW_MIN = 0.2             # share of the speed right before a screenshot
-RAMP_SECONDS = 1.0         # real seconds to get back to speed after a screenshot
-# Screenshots at the side (option "cine_side_photos"; ui/cinematic_fx.py SideShots).
+SLOW_SECONDS = 1.5         # real seconds before a big screenshot (or a death) in which the replay slows down
+SLOW_MIN = 0.2             # share of the speed right before it
+RAMP_SECONDS = 1.0         # real seconds to get back to speed after it
+# Screenshots in the columns at the sides (ui/cinematic_fx.py SideShots).
 SIDE_GAP = 1.5             # real seconds at least between two pictures landing (a burst of them waits its turn)
-SIDE_SLOW = 0.5            # share of the speed a big moment's picture slows the replay to ...
-SIDE_SLOW_SECONDS = 1.0    # ... over this many real seconds before it ...
-SIDE_RAMP = 1.0            # ... and back to full speed over this many after it
-SIDE_KEEP_INSIDE = 0.18    # the marker stays this close to the middle (share of the width) towards the pictures
-SIDE_KEEP_SECONDS = 0.8    # time constant of the camera making room for the pile
+SIDE_KEEP_INSIDE = 0.12    # the marker stays this close to the middle (share of the width) towards a column
+SIDE_KEEP_SECONDS = 0.8    # time constant of the camera making room for a column
 ZONE_SECONDS = 2.0         # real seconds a zone stays on screen at least: the replay slows down through short
 ZONE_MIN_SPEED = 1         # visits, but never below this speed (×), and not for visits shorter than ZONE_BLIP
 ZONE_BLIP = 30             # game seconds; a step into a zone and back is part of the visit around it
@@ -588,13 +583,13 @@ class CinematicWindow(QWidget):
         self.cover_effect = _faded(self.cover)
         self.cover_age = FADE_SECONDS * 2
         self.frame = CinemaFrame(self)
-        # Screenshots at the side while the replay goes on (option off: one in the middle while it pauses).
-        self.side_style = ctx.config.flag("cine_side_photos")
+        # Screenshots: the big kinds large in the middle while the replay pauses, the others in the columns at the
+        # sides while it goes on.
+        self.big = big_kinds(ctx.config.extra)
         self.side = SideShots(self)
         self.side_queue: list[Cue] = []     # pictures waiting to land (a burst lands SIDE_GAP apart)
         self.side_gap = SIDE_GAP            # real seconds since the last one landed
-        self.side_ramp = SIDE_RAMP          # real seconds since a big moment's picture came
-        self.keep_right = KEEP_INSIDE       # how far the marker may stray right of the middle (pictures there)
+        self.keep = [KEEP_INSIDE, KEEP_INSIDE]   # how far the marker may stray left / right of the middle
         self.enlarged = False               # a side picture shown large in the middle (clicked)
 
         # In the top bar: the character on the left, zone and moment on the right; the experience bar below.
@@ -739,11 +734,11 @@ class CinematicWindow(QWidget):
         self._layout_still()
 
     def _layout_still(self) -> None:
-        """Under the top bar; at the bottom where the alerts take the top centre (screenshots at the side)."""
+        """At the bottom centre, over the bottom bar (the alerts take the top centre)."""
         self.still_label.adjustSize()
         bar = CinemaFrame.target_bar(self.width(), self.height())
-        y = self.height() - bar - 14 - self.still_label.height() if self.side_style else bar + 14
-        self.still_label.move((self.width() - self.still_label.width()) // 2, y)
+        self.still_label.move((self.width() - self.still_label.width()) // 2,
+                              self.height() - bar - 14 - self.still_label.height())
 
     def _layout_bars(self) -> None:
         """The bars' contents, fading in with the bars: character, zone and moment in the top bar, the experience
@@ -766,9 +761,9 @@ class CinematicWindow(QWidget):
         w = int(min(470, max(340, r.width() * 0.3)))
         h = int(max(80, min(100, r.height() * 0.095)))
         y = CinemaFrame.target_bar(r.width(), r.height()) + 18
-        for toast in self.toasts:           # top right; top centre where the screenshots stand at the side
+        for toast in self.toasts:           # top centre, between the columns of screenshots
             toast.resize(w, h)
-            toast.place_at((r.width() + w) / 2 if self.side_style else r.width() - 24, y, self.side_style)
+            toast.place_at((r.width() - w) / 2, y)
             y += h + 6
 
     def picture_area(self) -> QRectF:
@@ -818,7 +813,6 @@ class CinematicWindow(QWidget):
         self.side_queue.clear()
         self._side_pictures.clear()
         self.side_gap = SIDE_GAP
-        self.side_ramp = SIDE_RAMP
         if self.voyage is not None and self.voyage.line is not None:
             self.view.scene().removeItem(self.voyage.line)
         self.voyage = None
@@ -947,7 +941,7 @@ class CinematicWindow(QWidget):
         self._update_music()
         self._update_ambience(dt)
         self._update_flight_sounds(dt)
-        if self.side_style and not self.paused and not self.photo_on:
+        if not self.paused and not self.photo_on:
             self._advance_side(dt)
         if self.photo_on:
             if not self.photo.advance(dt):
@@ -991,11 +985,11 @@ class CinematicWindow(QWidget):
         while self.cue_index < len(self.cues) and self.cues[self.cue_index].time <= t:
             cue = self.cues[self.cue_index]
             self.cue_index += 1
-            if cue.kind == "screenshot" and self.side_style:
+            if cue.kind == "screenshot" and not is_big(cue, self.big):
                 self._queue_side(cue)       # at the side: the replay goes on
                 continue
             if cue.kind == "screenshot":
-                t = cue.time               # stop exactly there while the picture is shown
+                t = cue.time               # a big one: stop exactly there while the picture is shown
                 self.t = t
                 self._render()
                 if self._title_busy():
@@ -1016,13 +1010,10 @@ class CinematicWindow(QWidget):
             self._finish()
 
     def pace(self, flight: _FlightPath | None = None) -> float:
-        """Share of the chosen speed: slower shortly before a screenshot or a death, back to full speed after
-        one (at the side only big moments' pictures count, and they slow it less); slower through short zone
-        visits; much faster through a standstill ("fast" mode). On a flight (share of its own steady speed) only
-        screenshots and deaths count."""
+        """Share of the chosen speed: slower shortly before a big screenshot or a death, back to full speed
+        after one; slower through short zone visits; much faster through a standstill ("fast" mode). On a flight
+        (share of its own steady speed) only big screenshots and deaths count."""
         factor = min(1.0, SLOW_MIN + (1 - SLOW_MIN) * self.ramp / RAMP_SECONDS)
-        if self.side_style:                                 # back to speed after a big moment's picture
-            factor = min(factor, SIDE_SLOW + (1 - SIDE_SLOW) * self.side_ramp / SIDE_RAMP)
         rate = self.speed * BASE_SPEED                     # game seconds per real second at full speed
         if flight is None:
             factor = min(factor, self.zone_share)
@@ -1032,17 +1023,15 @@ class CinematicWindow(QWidget):
             rate = (flight.end - flight.begin) / flight.length * FLIGHT_SPEED * self.speed / FLIGHT_AT
         upcoming = next((c for c in self.cues[self.cue_index:] if self._slows_for(c)), None)
         if upcoming is not None:
-            side = self.side_style and upcoming.kind == "screenshot"
-            low, seconds = (SIDE_SLOW, SIDE_SLOW_SECONDS) if side else (SLOW_MIN, SLOW_SECONDS)
-            window = rate * seconds                         # game time covered in that time at full speed
+            window = rate * SLOW_SECONDS                    # game time covered in that time at full speed
             distance = upcoming.time - self.t
             if distance < window:
-                factor = min(factor, low + (1 - low) * max(0.0, distance) / window)
+                factor = min(factor, SLOW_MIN + (1 - SLOW_MIN) * max(0.0, distance) / window)
         return factor
 
     def _slows_for(self, cue: Cue) -> bool:
-        """A death, or a screenshot the replay pauses for (at the side: a big moment's)."""
-        return cue.event_type == "player_died" or (cue.kind == "screenshot" and (not self.side_style or is_big(cue)))
+        """A death, or a big screenshot (the replay pauses for it)."""
+        return cue.event_type == "player_died" or is_big(cue, self.big)
 
     # -- zone visits -------------------------------------------------------------------------
 
@@ -1501,9 +1490,9 @@ class CinematicWindow(QWidget):
             # Never let the marker drift out of the middle of the picture.
             scale = self._scale()
             area = self.picture_area()
-            # Less room to the right while screenshots stand there.
-            left = KEEP_INSIDE * area.width() / scale
-            right = self.keep_right * area.width() / scale
+            # Less room towards a column while screenshots stand there.
+            left = self.keep[LEFT] * area.width() / scale
+            right = self.keep[RIGHT] * area.width() / scale
             max_dy = KEEP_INSIDE * area.height() / scale
             self.camera = QPointF(min(max(self.camera.x(), head.x() - right), head.x() + left),
                                   min(max(self.camera.y(), head.y() - max_dy), head.y() + max_dy))
@@ -2074,21 +2063,26 @@ class CinematicWindow(QWidget):
         return self.title.isVisible() and self.title.age < LEVEL_HOLD and self.title.life <= LEVEL_SECONDS
 
     def _show_photo(self, cue: Cue) -> None:
-        pixmap = QPixmap(cue.path)
-        if pixmap.isNull():
-            return
+        """A big screenshot: the replay pauses while it flies out from where it was taken, large in the middle."""
         if self.title.isVisible() and self.title.life <= LEVEL_SECONDS:
             self.title.life = min(self.title.life, self.title.age + FADE_SECONDS)   # makes way for the picture
+        if self._show_large(cue, self._spot_on_screen(cue.time), PHOTO_SECONDS):
+            self.sound.play("screenshot")
+
+    def _show_large(self, cue: Cue, origin: QPointF, life: float) -> bool:
+        """The picture large in the middle for life seconds, flying out from origin; False if it cannot be read."""
+        pixmap = QPixmap(cue.path)
+        if pixmap.isNull():
+            return False
         area = self.picture_area()
         # Big enough for the polaroid at its largest, small enough to draw quickly at every frame.
         pixmap = pixmap.scaled(int(area.width() * 0.75), int(area.height() * 0.95), Qt.AspectRatioMode.KeepAspectRatio,
                                Qt.TransformationMode.SmoothTransformation)
-        origin = (QPointF(self.view.mapFromScene(self.marker.pos())) if self.marker.isVisible()
-                  else area.center())
         self.photo.show_cue(cue, pixmap, origin, area)
+        self.photo.life = life
         self.photo_on = True
-        self.sound.play("screenshot")
         self.controls.raise_()
+        return True
 
     def _hide_photo(self) -> None:
         if self.photo_on:
@@ -2098,12 +2092,10 @@ class CinematicWindow(QWidget):
         self.photo.life = PHOTO_SECONDS
         self.photo.hide()
 
-    # -- screenshots at the side --------------------------------------------------------------
+    # -- screenshots in the columns at the sides ----------------------------------------------------
 
     def _queue_side(self, cue: Cue) -> None:
         self.side_queue.append(cue)
-        if is_big(cue):
-            self.side_ramp = 0.0            # slowed down before it; back to speed gently after it
         if (self.images is not None and cue.path and cue.path not in self._side_pictures
                 and cue.path not in self._side_pending):
             self._side_pending.add(cue.path)
@@ -2118,10 +2110,9 @@ class CinematicWindow(QWidget):
 
     def _advance_side(self, dt: float) -> None:
         """Ages the side pictures and lets the next waiting one land (SIDE_GAP after the one before); the
-        camera makes room while pictures stand."""
+        camera makes room towards a column while pictures stand there."""
         self.side.advance(dt)
         self.side_gap += dt
-        self.side_ramp += dt
         while self.side_queue and self.side_gap >= SIDE_GAP:
             landed = self._land_side(self.side_queue[0])
             if landed is None:
@@ -2129,14 +2120,15 @@ class CinematicWindow(QWidget):
             self.side_queue.pop(0)
             if landed:
                 self.side_gap = 0.0
-        target = SIDE_KEEP_INSIDE if self.side.occupied() else KEEP_INSIDE
-        self.keep_right += (target - self.keep_right) * smooth(dt, SIDE_KEEP_SECONDS)
+        for column in (LEFT, RIGHT):
+            target = SIDE_KEEP_INSIDE if self.side.occupied(column) else KEEP_INSIDE
+            self.keep[column] += (target - self.keep[column]) * smooth(dt, SIDE_KEEP_SECONDS)
 
     def _side_width(self) -> int:
         return int(self.width() * SIDE_WIDTH * self.devicePixelRatioF() * 1.1)
 
     def _land_side(self, cue: Cue) -> bool | None:
-        """The picture flies from where it was taken to the pile; False if its file cannot be read, None while
+        """The picture flies from where it was taken to a column; False if its file cannot be read, None while
         it is still being decoded."""
         if self.images is None:
             pixmap = load_thumbnail(cue.path, QSize(self._side_width(), self._side_width()))
@@ -2172,22 +2164,12 @@ class CinematicWindow(QWidget):
         if self.enlarged:
             self._close_enlarged()
             return
-        card = self.side.hit(pos) if self.side_style and self.side.isVisible() and not self.photo_on else None
-        if card is None:
-            return
-        pixmap = QPixmap(card.cue.path)
-        if pixmap.isNull():
-            return
-        area = self.picture_area()
-        pixmap = pixmap.scaled(int(area.width() * 0.75), int(area.height() * 0.95), Qt.AspectRatioMode.KeepAspectRatio,
-                               Qt.TransformationMode.SmoothTransformation)
-        self.photo.show_cue(card.cue, pixmap, self.side.screen_rect(card).center(), area)
-        self.photo.life = 10.0 ** 9         # until the next click
-        self.photo_on = self.enlarged = True
-        self.controls.raise_()
+        card = self.side.hit(pos) if self.side.isVisible() and not self.photo_on else None
+        if card is not None and self._show_large(card.cue, self.side.screen_rect(card).center(), 10.0 ** 9):
+            self.enlarged = True            # until the next click
 
     def _close_enlarged(self) -> None:
-        """The large picture flies back to its stack (its banner first)."""
+        """The large picture flies back to its column (its banner first)."""
         if self.photo_on and self.enlarged:
             self.photo.life = min(self.photo.life, self.photo.age + PhotoOverlay.FLY * 1.4 + 0.1)
 

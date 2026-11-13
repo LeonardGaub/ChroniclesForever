@@ -229,6 +229,11 @@ def test_route_colours_are_chosen_in_the_settings(ctx, app):
     assert page.colors.currentData() == ctx.map_colors == "level"
     page.colors.setCurrentIndex(page.colors.findData("session"))
     assert ctx.map_colors == "session"
+    # Which screenshots the cinematic shows large: level-ups until chosen otherwise.
+    assert [k for k, box in page.big_boxes.items() if box.isChecked()] == ["level"]
+    page.big_boxes["dungeon"].setChecked(True)
+    page.big_boxes["level"].setChecked(False)
+    assert ctx.config.extra["cine_big_shots"] == ["dungeon"]
 
 
 def test_continent_points_open_the_zone():

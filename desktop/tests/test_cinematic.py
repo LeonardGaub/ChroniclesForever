@@ -69,7 +69,9 @@ def test_cinematic_window_plays_with_screenshots(app, ctx, imported, tmp_path, m
     if not start <= shot_time <= end:
         start = min(start, shot_time)
 
-    ctx.config.extra["cine_side_photos"] = False     # the style that pauses (tests/test_cinematic_side.py: the other)
+    # Every kind large, so the replay pauses for the screenshot (tests/test_cinematic_shots.py: the side columns).
+    from forever_chronicle.domain.cinematic import SHOT_KINDS
+    ctx.config.extra["cine_big_shots"] = list(SHOT_KINDS)
     window = CinematicWindow(ctx, cid, start, end, speed=10)
     window.resize(1200, 800)
     window.show()
@@ -281,7 +283,7 @@ def test_flights_fly_at_one_speed_along_their_course():
     points = ([P(t, 0.1, 0.5, 1) for t in range(0, 600, 5)] + flight + [P(642, 0.3, 0.5, 2), P(990, 0.3, 0.5, 2)]
               + [taxi(1000, 0.30, map_id=2), taxi(1010, 0.32, map_id=2)] + [P(1012, 0.32, 0.5, 3), P(3000, 0.32, 0.5, 3)])
     window = SimpleNamespace(route=Flat(points), start=0, end=3000, speed=4, t=0.0, ramp=10.0, still_mode="play",
-                             cues=[], cue_index=0, zone_share=0.1, side_style=True, side_ramp=cine.SIDE_RAMP)
+                             cues=[], cue_index=0, zone_share=0.1)
     window._measure_flight = lambda times: cine.CinematicWindow._measure_flight(window, times)
     flights = cine.CinematicWindow._flight_paths(window)
     assert [(f.begin, f.end) for f in flights] == [(600, 642), (1000, 1012)], "to the first point after landing"

@@ -156,10 +156,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "toast.entries": "{n} neue Einträge",
         "settings.cine_daylight": "Tageszeit: Morgenrot, Abenddämmerung und Nacht färben die Karte",
         "settings.cine_daylight_tip": "Nach der Uhrzeit, zu der du gespielt hast (Nacht von 21 bis 6 Uhr).",
-        "settings.cine_side_photos": "Screenshots am Rand, während die Reise weiterläuft",
-        "settings.cine_side_photos_tip": "Die Bilder stapeln sich rechts (bis zu fünf); nur große Momente bremsen "
-                                         "kurz. Ein Klick auf ein Bild zeigt es groß.\nAus: Die Wiedergabe hält bei "
-                                         "jedem Screenshot an und zeigt ihn groß in der Mitte.",
+        "settings.cine_big_shots": "Diese Screenshots groß in der Mitte zeigen (die Wiedergabe hält dafür an):",
+        "settings.cine_big_shots_tip": "Alle anderen fliegen an den linken und rechten Rand, während die Reise "
+                                       "weiterläuft. Ein Klick auf ein Bild am Rand zeigt es groß.",
         "settings.cine_credits": "Abspann am Ende, mit dem, was die Reise ergeben hat",
         "settings.cine_credits_tip": "Spielzeit, Strecke, Flüge, Gebiete, Dungeons, Taten und Tode des Zeitraums.",
         "settings.cine_ambience": "Umgebungsgeräusche der Gebiete und Wind auf Flugrouten",
@@ -788,10 +787,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "toast.entries": "{n} new entries",
         "settings.cine_daylight": "Time of day: dawn, dusk and night tint the map",
         "settings.cine_daylight_tip": "By the time of day you played (night from 9 pm to 6 am).",
-        "settings.cine_side_photos": "Screenshots at the side while the journey goes on",
-        "settings.cine_side_photos_tip": "Pictures pile up on the right (up to five); only big moments slow it down "
-                                         "briefly. Click a picture to see it large.\nOff: the replay stops at each "
-                                         "screenshot and shows it large in the middle.",
+        "settings.cine_big_shots": "Show these screenshots large in the middle (the replay pauses for them):",
+        "settings.cine_big_shots_tip": "All others fly to the left and right edges while the journey goes on. Click a "
+                                       "picture at the edge to see it large.",
         "settings.cine_credits": "End credits with what the journey added up to",
         "settings.cine_credits_tip": "Playtime, distance, flights, zones, dungeons, deeds and deaths of the range.",
         "settings.cine_ambience": "Zone ambience and wind on flight paths",

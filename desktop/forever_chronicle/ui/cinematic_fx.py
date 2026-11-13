@@ -22,14 +22,14 @@ Over the window (widgets, all transparent for the mouse):
 - CinemaFrame: a vignette and letterbox bars that slide in when the replay starts.
 - TitleCard: the large title of a level-up (and of the end): it scales in with a glow and a passing shine. A
   death gets the same card in dark red.
-- AchievementToast: an event, as a small achievement alert that slides in from the right (drops in at the top
-  centre where the screenshots stand at the side).
+- AchievementToast: an event, as a small achievement alert that drops in at the top centre.
 - CloudCover: clouds that close over the picture and part again, for trips to and from an island in the sky.
-- PhotoOverlay: a screenshot as a polaroid that flies out from the marker after a white flash, drifts slowly
-  under an achievement banner while it is shown, and flies back to its pin. A level-up's picture gets a
-  ribbon saying "Level up" instead (its title has just named the level).
-- SideShots: screenshots in a pile over the right edge of the map while the replay goes on (option
-  "cine_side_photos"): each flies from where it was taken to the top of the pile.
+- Screenshots, one polaroid (polaroid, draw_paper, draw_photo, draw_shot_banner) in two places:
+  - PhotoOverlay: large in the middle while the replay pauses (the kinds chosen in the settings, or a side
+    picture clicked): it flies out after a white flash, drifts slowly under an achievement banner and flies
+    back. A level-up's picture gets a ribbon saying "Level up" instead (its title has just named the level).
+  - SideShots: the other screenshots in two columns over the left and right edges while the replay goes on:
+    each flies from where it was taken to the top of a column.
 """
 
 from __future__ import annotations
@@ -1906,7 +1906,7 @@ def draw_ribbon(painter: QPainter, rect: QRectF, text: str, shine: float = -1.0)
 
 
 class AchievementToast(_TimedOverlay):
-    """An event as a small achievement alert: slides in from the right, moves up when older ones go, and
+    """An event as a small achievement alert at the top centre: drops in, moves up when older ones go, and
     fades out."""
 
     SLIDE = 0.45
@@ -1914,14 +1914,12 @@ class AchievementToast(_TimedOverlay):
     def __init__(self, parent, cue: Cue, life: float):
         super().__init__(parent, life)
         self.parts = banner_parts(cue, with_time=False)
-        self.right = 0.0                # where its right edge rests
-        self.centred = False            # at the top centre: drops in instead of sliding in from the right
+        self.left = 0.0                 # where its left edge rests
         self.y: float | None = None     # current top, eased towards target_y
         self.target_y = 0.0
 
-    def place_at(self, right: float, top: float, centred: bool = False) -> None:
-        """Rests with its right edge at right (centred: drops in from above instead of sliding in)."""
-        self.right, self.target_y, self.centred = right, top, centred
+    def place_at(self, left: float, top: float) -> None:
+        self.left, self.target_y = left, top
         if self.y is None:
             self.y = top
         self._move()
@@ -1935,14 +1933,9 @@ class AchievementToast(_TimedOverlay):
         return alive
 
     def _move(self) -> None:
+        # A short drop only: a child reaching past the window's edge breaks full screen on Windows.
         enter = ease_out(self.age / self.SLIDE)
-        leave = self.leaving()
-        # A short slide only: a child reaching past the window's edge breaks full screen on Windows.
-        if self.centred:
-            self.move(int(self.right - self.width()), int((self.y or 0) - 18 * max(1 - enter, leave)))
-            return
-        x = self.right - self.width() + 24 * max(1 - enter, leave)     # right rests 24 px from the edge
-        self.move(int(x), int(self.y or 0))
+        self.move(int(self.left), int((self.y or 0) - 18 * max(1 - enter, self.leaving())))
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
@@ -1952,6 +1945,69 @@ class AchievementToast(_TimedOverlay):
 
 
 # -- screenshots --------------------------------------------------------------------------------------------
+# One polaroid for both places a screenshot shows: large in the middle while the replay pauses (PhotoOverlay,
+# the kinds chosen in the settings) and in the columns at the sides while it goes on (SideShots).
+
+def shot_tilt(cue: Cue, least: float, spread: float) -> float:
+    """A picture's tilt, always a little crooked and the same each time for the same picture."""
+    seed = scatter(cue.time)
+    return (1 if seed & 4 else -1) * (least + spread * (seed >> 3) / (0xFFFF >> 3))
+
+
+def polaroid(photo_w: float, aspect: float, above: float) -> tuple[QRectF, QRectF]:
+    """Paper and picture of a polaroid, centred on 0, 0 together with the part `above` of its banner that
+    stands over it: the picture with a margin of 3.5 % of its width, four times that below for the caption."""
+    m = photo_w * 0.035
+    photo_h = photo_w / aspect
+    paper_h = photo_h + 5 * m
+    top = -(above + paper_h) / 2 + above
+    return (QRectF(-photo_w / 2 - m, top, photo_w + 2 * m, paper_h),
+            QRectF(-photo_w / 2, top + m, photo_w, photo_h))
+
+
+def draw_paper(painter: QPainter, paper: QRectF, photo: QRectF, cue: Cue, shadow: float = 1.0) -> None:
+    """The polaroid's paper over a soft shadow (shadow: its size) and, on the strip under the picture, where and
+    when, as if written on it."""
+    painter.setPen(Qt.PenStyle.NoPen)
+    for grow, alpha in ((10, 16), (5, 28), (2, 55)):
+        grow *= shadow
+        painter.setBrush(QColor(0, 0, 0, alpha))
+        painter.drawRoundedRect(paper.translated(5 * shadow, 8 * shadow).adjusted(-grow, -grow, grow, grow),
+                                grow, grow)
+    fill = QLinearGradient(paper.topLeft(), paper.bottomRight())
+    fill.setColorAt(0, PAPER)
+    fill.setColorAt(1, QColor("#e4dbc6"))
+    painter.setPen(QPen(PAPER_EDGE, 1))
+    painter.setBrush(fill)
+    painter.drawRect(paper)
+    strip = QRectF(photo.left(), photo.bottom(), photo.width(), paper.bottom() - photo.bottom())
+    caption = "  ·  ".join(p for p in (cue.place, format_datetime(cue.time)) if p)
+    font = pixel_font(clamp(strip.height() * 0.28, 10, 24))
+    font.setItalic(True)
+    painter.setFont(font)
+    painter.setPen(INK)
+    caption = QFontMetrics(font).elidedText(caption, Qt.TextElideMode.ElideRight, int(strip.width()))
+    painter.drawText(strip, Qt.AlignmentFlag.AlignCenter, caption)
+
+
+def draw_photo(painter: QPainter, photo: QRectF, pixmap: QPixmap, zoom: float = 1.0,
+               drift: QPointF = QPointF()) -> None:
+    """The picture cropped to fill photo (zoomed in and moved by drift), with a fine dark edge."""
+    painter.drawPixmap(photo, pixmap, cropped(pixmap, photo.width() / photo.height(), zoom, drift))
+    painter.setPen(QPen(QColor(0, 0, 0, 90), 1))
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.drawRect(photo)
+
+
+def draw_shot_banner(painter: QPainter, rect: QRectF, cue: Cue, shine: float = -1.0) -> None:
+    """The banner over a screenshot, like the game's achievement alert. A level-up's is a ribbon saying "Level up"
+    instead (the level-up title has just named the level), its light passing at shine (0 to 1; none outside)."""
+    heading, title, _, badge, color, icon = banner_parts(cue, with_time=False)
+    if cue.level is not None:
+        draw_ribbon(painter, rect, heading, shine)
+    else:
+        draw_banner(painter, rect, heading, title, "", badge, color, icon)
+
 
 @dataclass
 class _Shot:
@@ -1963,9 +2019,9 @@ class _Shot:
 
 
 class PhotoOverlay(_TimedOverlay):
-    """A screenshot as a polaroid: a white flash, then the picture flies out from the marker to the centre,
-    turning to a slight tilt; an achievement banner drops in above it. While it is shown the picture zooms in
-    and pans slowly; at the end it flies back to the marker, where its pin stays."""
+    """A screenshot large in the middle: a white flash, then the polaroid flies out from where it was taken (or
+    from its side picture, clicked) to the centre, turning to a slight tilt; its banner drops in above it. While
+    it is shown the picture zooms in and pans slowly; at the end it flies back."""
 
     FLY = 0.6
     FLASH = 0.3
@@ -1976,11 +2032,10 @@ class PhotoOverlay(_TimedOverlay):
         self.hide()
 
     def show_cue(self, cue: Cue, pixmap: QPixmap, origin: QPointF, area: QRectF) -> None:
-        seed = scatter(cue.time)                           # the same tilt and pan for the same picture
-        tilt = (1 if seed & 4 else -1) * (1.5 + 2.5 * (seed >> 3) / (0xFFFF >> 3))   # always a little crooked
+        seed = scatter(cue.time)                           # the same pan for the same picture
         drift = QPointF(1 if seed & 1 else -1, -0.6 if seed & 2 else 0.6)
         self.area = area
-        self.shot = _Shot(cue, pixmap, QPointF(origin), tilt, drift)
+        self.shot = _Shot(cue, pixmap, QPointF(origin), shot_tilt(cue, 1.5, 2.5), drift)
         self.restart()
 
     def layout(self) -> tuple[QRectF, QRectF, QRectF]:
@@ -1989,18 +2044,12 @@ class PhotoOverlay(_TimedOverlay):
         pm = self.shot.pixmap
         aspect = pm.width() / max(1, pm.height())
         banner_h = clamp(area.height() * 0.14, 68, 118)
-        above = banner_h * 0.62       # the banner's part above the paper
-        # Paper: the picture with a margin of 3.5 % of its width, four times that below (for the caption).
-        pw = min(area.width() * 0.6, (area.height() * 0.86 - above) / (1 / aspect + 0.035 * 5))
-        ph = pw / aspect
-        m = pw * 0.035
-        paper_h = ph + 5 * m
-        top = -(above + paper_h) / 2 + above
-        paper = QRectF(-pw / 2 - m, top, pw + 2 * m, paper_h)
-        photo = QRectF(-pw / 2, top + m, pw, ph)
+        above = banner_h * 0.62
+        photo_w = min(area.width() * 0.6, (area.height() * 0.86 - above) / (1 / aspect + 0.035 * 5))
+        paper, photo = polaroid(photo_w, aspect, above)
         bw = clamp(paper.width() * 0.84, min(460.0, area.width() * 0.9), area.width() * 0.9)
         center = area.center()
-        banner = QRectF(center.x() - bw / 2, center.y() + top - above, bw, banner_h)
+        banner = QRectF(center.x() - bw / 2, center.y() + paper.top() - above, bw, banner_h)
         return paper, photo, banner
 
     def paintEvent(self, event) -> None:
@@ -2029,61 +2078,32 @@ class PhotoOverlay(_TimedOverlay):
         painter.rotate(shot.tilt * fly_in - 22 * (1 - fly_in) + 18 * fly_out)
         painter.scale(scale, scale)
         painter.setOpacity(self.envelope(0.12, 0.12))
-        # Shadow, softened by a few widening layers.
-        painter.setPen(Qt.PenStyle.NoPen)
-        for grow, alpha in ((14, 18), (8, 30), (3, 60)):
-            painter.setBrush(QColor(0, 0, 0, alpha))
-            painter.drawRoundedRect(paper.translated(8, 12).adjusted(-grow, -grow, grow, grow), grow, grow)
-        paper_fill = QLinearGradient(paper.topLeft(), paper.bottomRight())
-        paper_fill.setColorAt(0, PAPER)
-        paper_fill.setColorAt(1, QColor("#e4dbc6"))
-        painter.setPen(QPen(PAPER_EDGE, 1))
-        painter.setBrush(paper_fill)
-        painter.drawRect(paper)
+        draw_paper(painter, paper, photo, shot.cue, shadow=1.5)
         hold = clamp(age / life)
-        source = cropped(shot.pixmap, photo.width() / photo.height(), 1.0 + 0.08 * hold,
-                         QPointF(shot.drift.x() * hold, shot.drift.y() * hold))
-        painter.drawPixmap(photo, shot.pixmap, source)
-        painter.setPen(QPen(QColor(0, 0, 0, 90), 1))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRect(photo)
-        # The strip under the picture: where and when, as if written on it.
-        strip = QRectF(photo.left(), photo.bottom(), photo.width(), paper.bottom() - photo.bottom())
-        caption = "  ·  ".join(p for p in (shot.cue.place, format_datetime(shot.cue.time)) if p)
-        font = pixel_font(clamp(strip.height() * 0.27, 11, 24))
-        font.setItalic(True)
-        painter.setFont(font)
-        painter.setPen(INK)
-        caption = QFontMetrics(font).elidedText(caption, Qt.TextElideMode.ElideRight, int(strip.width()))
-        painter.drawText(strip, Qt.AlignmentFlag.AlignCenter, caption)
+        draw_photo(painter, photo, shot.pixmap, 1.0 + 0.08 * hold, shot.drift * hold)
         painter.restore()
 
         # The banner drops in once the picture has landed and leaves before it flies back.
         drop = ease_out((age - self.FLY * 0.8) / 0.35) * (1 - ease_in((age - (life - self.FLY * 1.4)) / 0.3))
         if drop > 0:
-            heading, title, _, badge, color, icon = banner_parts(shot.cue, with_time=False)
             painter.setOpacity(drop)
-            if shot.cue.level is not None:     # the level-up title before it already named the level
-                draw_ribbon(painter, banner.translated(0, -18 * (1 - drop)), heading,
-                            (age - self.FLY * 0.8 - 0.3) / 0.9)
-            else:
-                draw_banner(painter, banner.translated(0, -18 * (1 - drop)), heading, title, "", badge, color, icon)
+            draw_shot_banner(painter, banner.translated(0, -18 * (1 - drop)), shot.cue,
+                             (age - self.FLY * 0.8 - 0.3) / 0.9)
         painter.end()
 
 
-# -- screenshots at the side ------------------------------------------------------------------------------
-
-SIDE_WIDTH = 0.22          # a side picture's paper, share of the window's width
-SIDE_MARGIN = 24           # pixels between the pile and the window's edge
-SIDE_FLY = 0.7             # seconds a picture takes to fly from where it was taken to the pile
+SIDE_WIDTH = 0.26          # a side picture's paper, share of the window's width
+SIDE_MARGIN = 24           # pixels between a column and the window's edge
+SIDE_FLY = 0.7             # seconds a picture takes to fly from where it was taken to its column
 SIDE_FLASH = 0.35          # the small flash at the spot it was taken
 SIDE_LIFE = 25.0           # real seconds a picture stays (unless newer ones push it off) ...
 SIDE_LEAVE = 0.8           # ... and then fades out
 SIDE_DEPTH_SECONDS = 0.18  # time constant of a picture going under a newer one
-SIDE_STACK = 5             # pictures the pile shows at once
+SIDE_STACK = 5             # pictures a column shows at once
 SIDE_STEP_DOWN = 0.16      # each one further under peeks out this much lower (share of its paper's height) ...
 SIDE_STEP_IN = 0.05        # ... this much further in (share of its width) ...
 SIDE_STEP_SCALE = 0.04     # ... and this much smaller
+LEFT, RIGHT = 0, 1         # the columns
 
 
 @dataclass
@@ -2092,37 +2112,44 @@ class _Card:
     pixmap: QPixmap
     origin: QPointF             # where it flies from: the spot it was taken, on the screen
     tilt: float
+    column: int = RIGHT
     age: float = 0.0
-    slot: int = 0               # 0 on top, 1 under the newer one, ... SIDE_STACK and more: pushed off
+    slot: int = 0               # 0 on top of its column, 1 under the newer one, ... SIDE_STACK and more: pushed off
     depth: float = 0.0          # slot, eased
     drawn: dict = field(default_factory=dict)   # its paper and banner, drawn once (SideShots._drawn)
 
 
 class SideShots(_Overlay):
-    """Screenshots in a pile over the right edge of the map, while the replay goes on. Each one flashes where
-    it was taken and flies from there to the top of the pile, under a small achievement banner, with the place
-    and date on the polaroid's strip. The ones before go under it (their banners fade away), each a little
-    lower, further in and smaller so its strip peeks out; past SIDE_STACK the oldest falls off, and each
-    picture fades out SIDE_LIFE seconds after it came. hit() finds the picture under the mouse (a click shows
-    it large)."""
+    """Screenshots in two columns over the left and right edges of the map, while the replay goes on. Each one
+    flashes where it was taken and flies from there to the top of a column (the one with fewer pictures, else the
+    other one than the picture before), under a small achievement banner. The ones before in that column go
+    under it (their banners fade away), each a little lower, further in and smaller so its strip peeks out; past
+    SIDE_STACK the oldest falls off, and each picture fades out SIDE_LIFE seconds after it came. hit() finds the
+    picture under the mouse (a click shows it large)."""
 
     def __init__(self, parent):
         super().__init__(parent)
         self.cards: list[_Card] = []
         self.hide()
 
-    # -- the pile ----------------------------------------------------------------------------------
+    # -- the columns -------------------------------------------------------------------------------
 
     def add(self, cue: Cue, pixmap: QPixmap, origin: QPointF) -> _Card:
+        column = self._next_column()
         for card in self.cards:
-            card.slot += 1
-        seed = scatter(cue.time)
-        tilt = (1 if seed & 4 else -1) * (1.2 + 2.0 * (seed >> 3) / (0xFFFF >> 3))   # always a little crooked
-        card = _Card(cue, pixmap, QPointF(origin), tilt)
+            if card.column == column:
+                card.slot += 1
+        card = _Card(cue, pixmap, QPointF(origin), shot_tilt(cue, 1.2, 2.0), column)
         self.cards.append(card)
         self.show()
         self.update()
         return card
+
+    def _next_column(self) -> int:
+        standing = [sum(1 for c in self.cards if c.column == column and self._standing(c)) for column in (LEFT, RIGHT)]
+        if standing[LEFT] != standing[RIGHT]:
+            return LEFT if standing[LEFT] < standing[RIGHT] else RIGHT
+        return LEFT if self.cards and self.cards[-1].column == RIGHT else RIGHT
 
     def advance(self, dt: float) -> None:
         if not self.cards:
@@ -2145,14 +2172,14 @@ class SideShots(_Overlay):
         for card in self.cards:
             card.age = max(card.age, SIDE_LIFE)
 
-    def occupied(self) -> bool:
-        """True while a picture stands in the pile (the camera keeps the marker away from it)."""
-        return any(c.slot < SIDE_STACK and c.age < SIDE_LIFE for c in self.cards)
+    def occupied(self, column: int) -> bool:
+        """True while a picture stands in the column (the camera keeps the marker away from it)."""
+        return any(c.column == column and self._standing(c) for c in self.cards)
 
     def hit(self, pos: QPointF) -> _Card | None:
         """The picture on top at pos (window coordinates), if any."""
         for card in sorted(self.cards, key=lambda c: c.depth):
-            if card.age < SIDE_FLY or card.slot >= SIDE_STACK or card.age >= SIDE_LIFE:
+            if card.age < SIDE_FLY or not self._standing(card):
                 continue
             paper, _, banner, center, scale, tilt = self.layout(card)
             local = QPointF(pos - center) / scale
@@ -2169,6 +2196,10 @@ class SideShots(_Overlay):
         return QRectF(center + photo.topLeft() * scale, center + photo.bottomRight() * scale)
 
     @staticmethod
+    def _standing(card: _Card) -> bool:
+        return card.slot < SIDE_STACK and card.age < SIDE_LIFE
+
+    @staticmethod
     def _gone(card: _Card) -> bool:
         # Pushed off: gone once it has faded on its way down (its depth only nears its slot).
         return card.age >= SIDE_LIFE + SIDE_LEAVE or card.depth >= SIDE_STACK - 0.03
@@ -2176,45 +2207,41 @@ class SideShots(_Overlay):
     # -- layout ----------------------------------------------------------------------------------------
 
     def card_size(self, aspect: float) -> tuple[float, float]:
-        """(paper width, banner height) for a picture of this aspect ratio: SIDE_WIDTH of the window, smaller
-        where the picture between the bars is too low for the banner and the full pile under it."""
+        """(picture width, banner height) for a picture of this aspect ratio: its paper SIDE_WIDTH of the window,
+        smaller where the picture between the bars is too low for the banner and the full column under it."""
         area = self.picture()
-        pw = self.width() * SIDE_WIDTH
+        photo_w = self.width() * SIDE_WIDTH / 1.07
         banner_h = 50.0
         for _ in range(2):
-            banner_h = clamp(pw * 0.19, 50.0, 84.0)
-            photo_w = pw / 1.07
+            banner_h = clamp(photo_w * 0.2, 50.0, 90.0)
             paper_h = photo_w / aspect + photo_w * 0.035 * 5
             height = banner_h * 0.62 + paper_h * (1 + SIDE_STEP_DOWN * (SIDE_STACK - 1))
             if height <= area.height() * 0.92:
                 break
-            pw *= area.height() * 0.92 / height
-        return pw, banner_h
+            photo_w *= area.height() * 0.92 / height
+        return photo_w, banner_h
 
     def layout(self, card: _Card) -> tuple[QRectF, QRectF, QRectF, QPointF, float, float]:
         """Paper, picture and banner around the card's centre, then the centre on the screen, scale and tilt:
-        flying in from its spot, on top of the pile, or under newer ones."""
+        flying in from its spot, on top of its column, or under newer ones."""
         pm = card.pixmap
         aspect = pm.width() / max(1, pm.height())
-        pw, banner_h = self.card_size(aspect)
-        photo_w = pw / 1.07
-        m = photo_w * 0.035
-        photo_h = photo_w / aspect
-        paper_h = photo_h + 5 * m
+        photo_w, banner_h = self.card_size(aspect)
         above = banner_h * 0.62
-        top = -(above + paper_h) / 2 + above
-        paper = QRectF(-pw / 2, top, pw, paper_h)
-        photo = QRectF(-photo_w / 2, top + m, photo_w, photo_h)
-        banner = QRectF(-pw / 2, top - above, pw, banner_h)
+        paper, photo = polaroid(photo_w, aspect, above)
+        pw, paper_h = paper.width(), paper.height()
+        banner = QRectF(-pw / 2, paper.top() - above, pw, banner_h)
 
         area = self.picture()
-        # The whole pile (the newest on top, the ones under it stepping down) stands in the middle.
-        rest = QPointF(self.width() - SIDE_MARGIN - pw / 2,
-                       area.center().y() - paper_h * SIDE_STEP_DOWN * (SIDE_STACK - 1) / 2)
+        # The whole column (the newest on top, the ones under it stepping down) stands in the middle; the ones
+        # under newer ones step further in (to the right in the left column).
+        inward = 1 if card.column == LEFT else -1
+        x = SIDE_MARGIN + pw / 2 if card.column == LEFT else self.width() - SIDE_MARGIN - pw / 2
+        rest = QPointF(x, area.center().y() - paper_h * SIDE_STEP_DOWN * (SIDE_STACK - 1) / 2)
         # Under newer ones: lower and further in, a little smaller, the first one under turned the other way;
         # past the last place it falls off.
         d = min(card.depth, SIDE_STACK - 1.0)
-        rest += QPointF(-pw * SIDE_STEP_IN * d, paper_h * SIDE_STEP_DOWN * d)
+        rest += QPointF(inward * pw * SIDE_STEP_IN * d, paper_h * SIDE_STEP_DOWN * d)
         tilt = card.tilt * (1 - 2 * min(d, 1.0))
         scale = 1 - SIDE_STEP_SCALE * d
         fall = max(0.0, card.depth - (SIDE_STACK - 1))
@@ -2222,7 +2249,7 @@ class SideShots(_Overlay):
         f = ease_out(card.age / SIDE_FLY)
         center = card.origin + (rest - card.origin) * f
         scale *= 0.08 + 0.92 * f
-        tilt = tilt * f + 20 * (1 - f)
+        tilt = tilt * f - inward * 20 * (1 - f)
         return paper, photo, banner, center, scale, tilt
 
     # -- painting --------------------------------------------------------------------------------------
@@ -2259,55 +2286,24 @@ class SideShots(_Overlay):
         painter.setOpacity(opacity)
         dpr = painter.device().devicePixelRatioF()
         # The paper with its shadow and caption, then the picture (it zooms slowly while it stands).
-        self._blit(painter, self._drawn(card, "paper", paper, dpr, lambda p: self._paint_paper(p, card, paper,
-                                                                                            photo)), paper)
-        drift = clamp(age / SIDE_LIFE)
-        source = cropped(card.pixmap, photo.width() / photo.height(), 1.0 + 0.05 * drift)
-        painter.drawPixmap(photo, card.pixmap, source)
-        painter.setPen(QPen(QColor(0, 0, 0, 90), 1))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRect(photo)
+        self._blit(painter, self._drawn(card, "paper", paper, dpr,
+                                        lambda p: draw_paper(p, paper, photo, card.cue)), paper)
+        draw_photo(painter, photo, card.pixmap, 1.0 + 0.05 * clamp(age / SIDE_LIFE))
         if card.depth > 0.02:                                        # under newer ones: in their shade
             shade = 60 * min(1.0, card.depth) + 18 * max(0.0, card.depth - 1)
             painter.fillRect(paper, QColor(0, 0, 0, int(min(140.0, shade))))
         # The banner drops in once the picture has landed and fades as a newer one covers it.
         drop = ease_out((age - SIDE_FLY * 0.8) / 0.35) * (1 - clamp(card.depth * 1.5))
         if drop > 0:
-            heading, title, _, badge, color, icon = banner_parts(card.cue, with_time=False)
             painter.setOpacity(opacity * drop)
             shown = banner.translated(0, -12 * (1 - drop))
             shine = (age - SIDE_FLY * 0.8 - 0.3) / 0.9
-            if card.cue.level is not None and 0 < shine < 1:      # its light passing: drawn as it moves
-                draw_ribbon(painter, shown, heading, shine)
-            elif card.cue.level is not None:   # the level-up title in the middle names the level
-                self._blit(painter, self._drawn(card, "banner", shown, dpr,
-                                                lambda p, r=shown: draw_ribbon(p, r, heading)), shown)
+            if card.cue.level is not None and 0 < shine < 1:      # a ribbon's light passing: drawn as it moves
+                draw_shot_banner(painter, shown, card.cue, shine)
             else:
-                self._blit(painter, self._drawn(card, "banner", shown, dpr, lambda p, r=shown: draw_banner(
-                    p, r, heading, title, "", badge, color, icon)), shown)
+                self._blit(painter, self._drawn(card, "banner", shown, dpr,
+                                                lambda p, r=shown: draw_shot_banner(p, r, card.cue)), shown)
         painter.restore()
-
-    @staticmethod
-    def _paint_paper(painter: QPainter, card: _Card, paper: QRectF, photo: QRectF) -> None:
-        # Shadow, softened by a few widening layers.
-        painter.setPen(Qt.PenStyle.NoPen)
-        for grow, alpha in ((10, 16), (5, 28), (2, 55)):
-            painter.setBrush(QColor(0, 0, 0, alpha))
-            painter.drawRoundedRect(paper.translated(5, 8).adjusted(-grow, -grow, grow, grow), grow, grow)
-        fill = QLinearGradient(paper.topLeft(), paper.bottomRight())
-        fill.setColorAt(0, PAPER)
-        fill.setColorAt(1, QColor("#e4dbc6"))
-        painter.setPen(QPen(PAPER_EDGE, 1))
-        painter.setBrush(fill)
-        painter.drawRect(paper)
-        strip = QRectF(photo.left(), photo.bottom(), photo.width(), paper.bottom() - photo.bottom())
-        caption = "  ·  ".join(p for p in (card.cue.place, format_datetime(card.cue.time)) if p)
-        font = pixel_font(clamp(strip.height() * 0.3, 10, 18))
-        font.setItalic(True)
-        painter.setFont(font)
-        painter.setPen(INK)
-        caption = QFontMetrics(font).elidedText(caption, Qt.TextElideMode.ElideRight, int(strip.width()))
-        painter.drawText(strip, Qt.AlignmentFlag.AlignCenter, caption)
 
     @staticmethod
     def _drawn(card: _Card, part: str, rect: QRectF, dpr: float, paint) -> tuple[QPixmap, QRectF]:

@@ -2,7 +2,19 @@
 
 Status: designed 2026-11-09 (user grilled through 16 questions) and built the same day: `SideShots` in
 `desktop/forever_chronicle/ui/cinematic_fx.py`, the replay's part in `ui/cinematic.py` (`SIDE_*` constants,
-`_advance_side`), `is_big` in `domain/cinematic.py`, tests in `desktop/tests/test_cinematic_side.py`.
+`_advance_side`), `is_big` in `domain/cinematic.py`, tests in `desktop/tests/test_cinematic_shots.py`.
+
+## Update 2026-11-13: one style
+
+The user merged both styles into one; where this overrides the table below, this wins:
+
+- No on/off option any more. The kinds chosen in the settings (option "cine_big_shots", a list of the addon's
+  trigger kinds, `SHOT_KINDS`; level-ups by default) slow the replay down, pause it and show large in the middle
+  (the earlier centre polaroid). All other screenshots go to the sides.
+- Two columns, over the left and right edges, filled by turns (the one with fewer pictures first); up to five a
+  column; a bit bigger (26 % of the width instead of 22 %). The ones under the newest step inward.
+- Side pictures never slow the replay (the gentle slow-down to 50 % is gone).
+- The camera keeps the marker away from whichever column has pictures; alerts always drop in at the top centre.
 
 ## Why
 

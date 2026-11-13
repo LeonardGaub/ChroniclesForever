@@ -6,6 +6,12 @@ then turn "Unreleased" into the uploaded version and date.
 
 ## Unreleased
 
+### Desktop app (friends' package only, not part of the CurseForge upload)
+
+- Cinema: level-up screenshots stop the replay again and show large in the middle; all other screenshots land
+  in two bigger columns at the left and right edges while the journey goes on. In the settings you choose
+  which kinds of screenshots show large (level-ups, dungeons, achievements, your own, ...).
+
 ## 0.17.0 – 2026-11-13
 
 ### Addon

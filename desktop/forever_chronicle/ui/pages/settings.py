@@ -1,6 +1,6 @@
 """Settings: sound effects (the game's own sounds, else the built-in ones), cinematic music (the game's zone music,
-else the built-in theme, own file or folder), the cinematic mode's looks (route colours, time of day, end credits)
-and own sound files."""
+else the built-in theme, own file or folder), the cinematic mode's looks (route colours, which screenshots show
+large, time of day, end credits) and own sound files."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGridLayout, Q
                                QPushButton, QSlider, QVBoxLayout)
 
 from ... import i18n
+from ...domain.cinematic import SHOT_KINDS, big_kinds
 from ...domain.route_colors import MODES
 from ...i18n import tr
 from ..audio_setup import AudioInstallDialog
@@ -124,8 +125,9 @@ class SettingsPage(Page):
         ml.setColumnStretch(3, 1)
         root.addWidget(self.music_box)
 
-        # Cinematic mode: route colours (also the Kino page's and the video's), screenshots at the sides, time of
-        # day, end credits, ambience (ui/cinematic.py; on by default)
+        # Cinematic mode: route colours (also the Kino page's and the video's), the kinds of screenshots shown large
+        # while the replay pauses (option "cine_big_shots"; the others land at the sides), time of day, end
+        # credits, ambience (ui/cinematic.py; on by default)
         self.cine_box = QGroupBox()
         cl = QVBoxLayout(self.cine_box)
         colors = QHBoxLayout()
@@ -137,7 +139,19 @@ class SettingsPage(Page):
         colors.addWidget(self.colors)
         colors.addStretch(1)
         cl.addLayout(colors)
-        for key in ("cine_side_photos", "cine_daylight", "cine_credits", "cine_ambience"):
+        self.big_label = QLabel()
+        cl.addWidget(self.big_label)
+        big = QGridLayout()
+        big.setContentsMargins(16, 0, 0, 4)
+        self.big_boxes: dict[str, QCheckBox] = {}
+        for i, kind in enumerate(SHOT_KINDS):
+            box = QCheckBox()
+            box.toggled.connect(self._set_big_shots)
+            big.addWidget(box, i // 4, i % 4)
+            self.big_boxes[kind] = box
+        big.setColumnStretch(4, 1)
+        cl.addLayout(big)
+        for key in ("cine_daylight", "cine_credits", "cine_ambience"):
             cl.addWidget(self._option(key), 0, Qt.AlignmentFlag.AlignLeft)
         root.addWidget(self.cine_box)
 
@@ -182,6 +196,14 @@ class SettingsPage(Page):
             self.colors.setCurrentIndex(MODES.index(self.ctx.map_colors))
         for w in (self.colors_label, self.colors):
             w.setToolTip(tr("settings.colors_tip"))
+        self.big_label.setText(tr("settings.cine_big_shots"))
+        self.big_label.setToolTip(tr("settings.cine_big_shots_tip"))
+        big = big_kinds(config.extra)
+        for kind, box in self.big_boxes.items():
+            box.setText(tr(f"trigger.{kind}"))
+            box.setToolTip(tr("settings.cine_big_shots_tip"))
+            with QSignalBlocker(box):
+                box.setChecked(kind in big)
         self.ui_box.setTitle(tr("settings.ui_box"))
         for key, box in self.options:
             box.setText(tr(f"settings.{key}"))
@@ -244,6 +266,9 @@ class SettingsPage(Page):
 
     def _set(self, key: str, value) -> None:
         self.ctx.config.set(key, value)
+
+    def _set_big_shots(self) -> None:
+        self._set("cine_big_shots", [kind for kind, box in self.big_boxes.items() if box.isChecked()])
 
     def _colors_selected(self) -> None:
         mode = self.colors.currentData()

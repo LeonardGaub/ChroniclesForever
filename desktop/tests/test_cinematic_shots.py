@@ -1,6 +1,6 @@
-"""Cinematic mode, screenshots at the side (option "cine_side_photos", the default): the replay goes on while
-the pictures land in a pile over the right edge; bursts wait their turn, big moments slow it down gently, a click
-shows a picture large."""
+"""Cinematic mode, screenshots: the kinds chosen in the settings (option "cine_big_shots", level-ups by default)
+pause the replay and show large in the middle; all others land in two columns at the left and right edges while
+it goes on; bursts wait their turn, a click shows a side picture large."""
 
 import dataclasses
 import os
@@ -10,10 +10,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QPointF  # noqa: E402
 from PySide6.QtGui import QColor, QImage  # noqa: E402
 
-from forever_chronicle.domain.cinematic import Cue, is_big  # noqa: E402
+from forever_chronicle.domain.cinematic import BIG_DEFAULT, SHOT_KINDS, Cue, big_kinds, is_big  # noqa: E402
 from forever_chronicle.ui import cinematic as cine  # noqa: E402
 from forever_chronicle.ui.cinematic import CinematicWindow  # noqa: E402
-from forever_chronicle.ui.cinematic_fx import SIDE_FLY, SIDE_LIFE, SIDE_STACK  # noqa: E402
+from forever_chronicle.ui.cinematic_fx import LEFT, RIGHT, SIDE_FLY, SIDE_LIFE, SIDE_STACK  # noqa: E402
 
 
 def shot_cue(t, path, **kw):
@@ -21,13 +21,20 @@ def shot_cue(t, path, **kw):
                event_type=kw.pop("event_type", "zone_discovered"), trigger=kw.pop("trigger", "zone"), **kw)
 
 
-def test_big_moments():
-    assert is_big(shot_cue(1, "a", event_type="level_up", trigger="level", level=5))
-    assert is_big(shot_cue(1, "a", event_type="boss_killed", trigger="boss"))
-    assert is_big(shot_cue(1, "a", event_type="", trigger="manual")), "the player's own screenshot"
-    assert is_big(shot_cue(1, "a", event_type="moment", trigger="moment"))
-    assert not is_big(shot_cue(1, "a")), "a zone discovery plays without slowing down"
-    assert not is_big(Cue(1, "level", "x", level=5, event_type="level_up")), "only screenshots"
+def test_big_kinds():
+    default = big_kinds({})
+    assert default == set(BIG_DEFAULT) == {"level"}, "only level-ups by default"
+    assert is_big(shot_cue(1, "a", event_type="level_up", trigger="level", level=5), default)
+    assert is_big(shot_cue(1, "a", event_type="level_up", trigger="manual", level=5), default), "a level-up's"
+    assert not is_big(shot_cue(1, "a", event_type="boss_killed", trigger="dungeon"), default)
+    assert not is_big(shot_cue(1, "a"), default)
+    assert not is_big(Cue(1, "level", "x", level=5, event_type="level_up"), default), "only screenshots"
+    chosen = big_kinds({"cine_big_shots": ["zone", "pvp", "nonsense"]})
+    assert chosen == {"zone", "pvp"}
+    assert is_big(shot_cue(1, "a"), chosen)
+    assert is_big(shot_cue(1, "a", event_type="battleground", trigger="battleground"), chosen), "counts as PvP"
+    assert big_kinds({"cine_big_shots": []}) == set(), "none large: all at the sides"
+    assert set(BIG_DEFAULT) <= set(SHOT_KINDS)
 
 
 def _window(ctx, tmp_path):
@@ -52,13 +59,12 @@ def _put_cues(window, cues):
     window.cue_times = [c.time for c in window.cues]
 
 
-def test_side_pictures_play_while_the_replay_goes_on(app, ctx, imported, tmp_path):
+def test_side_pictures_play_in_two_columns(app, ctx, imported, tmp_path):
     window, path, start, end = _window(ctx, tmp_path)
-    assert window.side_style, "on by default"
     t0 = int(start + (end - start) / 3)
     window.seek(t0)
 
-    # A burst: three pictures a second apart land SIDE_GAP apart in the pile on the right.
+    # A burst: three pictures a second apart land SIDE_GAP apart, right, left, right.
     _put_cues(window, [shot_cue(t0 + 5 + i, path) for i in range(3)])
     window.set_speed(1)
     landed, held = [], False
@@ -75,30 +81,33 @@ def test_side_pictures_play_while_the_replay_goes_on(app, ctx, imported, tmp_pat
     gaps = [b - a for a, b in zip(landed, landed[1:])]
     assert all(g >= cine.SIDE_GAP - 0.15 for g in gaps), gaps
     assert len(window.side.cards) == 3
-    assert not held, "the replay never stops for a picture"
+    assert not held, "the replay never stops for a side picture"
     assert "screenshot" in ctx.sound.played
-    assert [c.slot for c in window.side.cards] == [2, 1, 0], "the newest on top, the ones before under it"
-    assert window.keep_right < cine.KEEP_INSIDE, "the camera makes room on the right"
-    assert all(window.side.screen_rect(c).center().x() > window.width() * 0.6 for c in window.side.cards)
-    # Each one further under peeks out lower than the one above it.
-    ys = [window.side.screen_rect(c).center().y() for c in window.side.cards]
-    assert ys[0] > ys[1] > ys[2], ys
+    cards = window.side.cards
+    assert [c.column for c in cards] == [RIGHT, LEFT, RIGHT], "by turns"
+    assert [c.slot for c in cards] == [1, 0, 0], "the newest of each column on top"
+    assert window.keep[LEFT] < cine.KEEP_INSIDE and window.keep[RIGHT] < cine.KEEP_INSIDE, "room for both"
+    centres = [window.side.screen_rect(c).center() for c in cards]
+    assert centres[0].x() > window.width() * 0.6 and centres[2].x() > window.width() * 0.6
+    assert centres[1].x() < window.width() * 0.4
+    assert centres[0].y() > centres[2].y(), "the one under peeks out lower"
+    assert window.side.screen_rect(cards[1]).width() > window.width() * 0.2, "a bit bigger than before"
 
-    # The pile holds SIDE_STACK; one more pushes the oldest off.
-    assert SIDE_STACK == 5
-    pixmap = window.side.cards[0].pixmap
-    for i in range(SIDE_STACK + 1 - 3):
+    # Each column holds SIDE_STACK; more push the oldest off.
+    pixmap = cards[0].pixmap
+    for i in range(2 * SIDE_STACK + 2 - 3):
         window.side.add(shot_cue(t0 + 9 + i, path), pixmap, QPointF(600, 400))
     for _ in range(20):
         window.side.advance(0.1)
-    assert len(window.side.cards) == SIDE_STACK, "the oldest fell off"
-    assert sorted(c.slot for c in window.side.cards) == list(range(SIDE_STACK))
+    assert len(window.side.cards) == 2 * SIDE_STACK, "the oldest fell off"
+    for column in (LEFT, RIGHT):
+        assert sorted(c.slot for c in window.side.cards if c.column == column) == list(range(SIDE_STACK))
 
     # The alerts drop in at the top centre.
     event = Cue(t0, "event", "x", "•", "#ffd100", heading="h", title="t", event_type="rare_killed")
     window._show_cue(event)
     toast = window.toasts[-1]
-    assert abs(toast.x() + toast.width() / 2 - window.width() / 2) <= 2 and toast.centred
+    assert abs(toast.x() + toast.width() / 2 - window.width() / 2) <= 2
 
     # A click on a picture shows it large and holds the replay; another click lets it fly back.
     card = next(c for c in window.side.cards if c.slot == 0 and c.age >= SIDE_FLY)
@@ -107,15 +116,15 @@ def test_side_pictures_play_while_the_replay_goes_on(app, ctx, imported, tmp_pat
     t = window.t
     for _ in range(20):
         window.advance(0.1)
-        window.images.wait()       # pictures are decoded in the background
+        window.images.wait()
     assert window.t == t and window.photo_on, "held while the picture is shown large"
     window.toggle_pause()                        # Space goes on
     for _ in range(15):
         window.advance(0.1)
-        window.images.wait()       # pictures are decoded in the background
+        window.images.wait()
     assert not window.photo_on and not window.enlarged and not window.paused
 
-    # Pictures fade after a while; a jump clears the pile.
+    # Pictures fade after a while; a jump clears the columns.
     for _ in range(int((SIDE_LIFE + 2) / 0.5)):
         window.side.advance(0.5)
     assert not window.side.cards and window.side.isHidden()
@@ -126,40 +135,30 @@ def test_side_pictures_play_while_the_replay_goes_on(app, ctx, imported, tmp_pat
     window.close()
 
 
-def test_big_moments_slow_down_gently(app, ctx, imported, tmp_path):
+def test_side_pictures_do_not_slow_down(app, ctx, imported, tmp_path):
     window, path, start, end = _window(ctx, tmp_path)
     t0 = int(start + (end - start) / 2)
+    _put_cues(window, [shot_cue(t0 + 3, path, event_type="boss_killed", trigger="dungeon")])
     window.seek(t0)
     window.zone_share = 1.0
-    small = shot_cue(t0 + 3, path)
-    _put_cues(window, [small])
-    window.seek(t0)
-    window.zone_share = 1.0
-    assert window.pace() == 1.0, "a zone discovery's picture does not slow it down"
-    big = dataclasses.replace(small, event_type="boss_killed", trigger="boss")
-    window.cues = [big if c is small else c for c in window.cues]
-    window.seek(t0)
-    window.zone_share = 1.0
-    near = window.pace()
-    assert cine.SIDE_SLOW <= near < 1.0, near
-    window._queue_side(big)
-    window.cue_index += 1                        # passed
-    assert window.pace() == cine.SIDE_SLOW, "right after it, from SIDE_SLOW back to speed"
-    window.side_ramp = cine.SIDE_RAMP / 2
-    assert window.pace() > cine.SIDE_SLOW
+    assert window.pace() == 1.0, "a boss's picture lands at the side without slowing the replay"
     window.close()
 
 
-def test_option_off_keeps_the_pauses(app, ctx, imported, tmp_path):
-    ctx.config.extra["cine_side_photos"] = False
+def test_chosen_kinds_pause_large_in_the_middle(app, ctx, imported, tmp_path):
+    ctx.config.extra["cine_big_shots"] = ["zone"]
     window, path, start, end = _window(ctx, tmp_path)
     t0 = int(start + (end - start) / 3)
+    shot = shot_cue(t0 + 2, path)
+    _put_cues(window, [shot])
     window.seek(t0)
-    _put_cues(window, [shot_cue(t0 + 2, path)])
+    window.zone_share = 1.0
+    assert window.pace() < 1.0, "slows down before it"
     for _ in range(40):
         window.advance(0.1)
-        window.images.wait()       # pictures are decoded in the background
+        window.images.wait()
         if window.photo_on:
             break
-    assert window.photo_on and not window.side.cards, "the replay pauses for the picture in the middle"
+    assert window.photo_on and not window.side.cards and not window.side_queue, "large in the middle"
+    assert window.t == shot.time, "paused right at its moment"
     window.close()

@@ -3,9 +3,9 @@
 - An event cue is shown as a short toast while the replay goes on; a level-up gets a large title instead.
   An event whose screenshot is shown gets no toast: the picture's banner names it.
   Toasts and screenshots carry a banner like the game's achievement alert (heading, title, place).
-- A screenshot cue shows the picture taken at that moment: at the sides while the replay goes on, or in the
-  middle while it pauses (option). Only screenshots whose file was found are used. Big moments (is_big:
-  level-ups, dungeons and bosses, the player's own screenshots and moments) slow the replay down at the sides.
+- A screenshot cue shows the picture taken at that moment. Big ones (is_big: the kinds chosen in the settings,
+  option "cine_big_shots", level-ups by default) pause the replay in the middle; the others land at the sides
+  while it goes on. Only screenshots whose file was found are used.
 - Deaths (death_spans): when the character lay dead, ran back as a ghost and came back to life. Since addon
   0.16.0 the death's event says so (releasedAt, revivedAt, how and by whom); older deaths are read from the route.
 - Companions (Companions): who the player was grouped with, from the addon's group stream (since 0.16.0).
@@ -38,10 +38,12 @@ CUE_EVENT_TYPES = ("level_up", "player_died", "zone_discovered", "achievement_ea
                    "hearth_set", "item_obtained", "moment", "pvp_kill", "duel", "battleground")
 # Cues that name the companions the player was grouped with.
 WITH_COMPANIONS = ("boss_killed", "dungeon_completed", "rare_killed", "pvp_kill", "battleground")
-# Screenshots the replay slows down for while it shows them at the sides: these events, and the ones the player
-# took (manual) or marked (/fj moment).
-BIG_EVENT_TYPES = ("level_up", "dungeon_completed", "boss_killed", "moment")
-BIG_TRIGGERS = ("manual", "moment")
+# Kinds of screenshots (the addon's triggers, Modules/Screenshots.lua, in its order; a battleground's counts as
+# PvP), and the ones the replay pauses for and shows large in the middle unless the settings choose others
+# (option "cine_big_shots"); the rest land at the sides while it goes on.
+SHOT_KINDS = ("level", "achievement", "rare", "dungeon", "mount", "loot", "pvp", "zone", "quest", "death", "manual",
+              "moment")
+BIG_DEFAULT = ("level",)
 MATCH_AFTER = 120          # a match without a later route point outside it ends this long after its result
 MATCH_AFTER_MAX = 600      # a later point is looked for at most this long after the result
 GAP_SKIP = 30              # breaks without points longer than this are skipped by the replay: no playing time
@@ -71,10 +73,24 @@ class Cue:
     trigger: str = ""           # a screenshot's trigger type ("level", "zone", "manual", ...)
 
 
-def is_big(cue: Cue) -> bool:
-    """A screenshot of a big moment (BIG_EVENT_TYPES, BIG_TRIGGERS): the replay slows down for it."""
-    return cue.kind == "screenshot" and (cue.level is not None or cue.event_type in BIG_EVENT_TYPES
-                                         or cue.trigger in BIG_TRIGGERS)
+def shot_kind(cue: Cue) -> str:
+    """The screenshot's kind (SHOT_KINDS): its trigger; a level-up's picture is "level" whatever took it."""
+    if cue.level is not None or cue.event_type == "level_up":
+        return "level"
+    return "pvp" if cue.trigger == "battleground" else cue.trigger
+
+
+def big_kinds(extra: dict) -> frozenset[str]:
+    """The kinds chosen to show large (option "cine_big_shots"; BIG_DEFAULT while not chosen)."""
+    chosen = extra.get("cine_big_shots")
+    if not isinstance(chosen, list):
+        chosen = BIG_DEFAULT
+    return frozenset(k for k in chosen if k in SHOT_KINDS)
+
+
+def is_big(cue: Cue, big: Iterable[str]) -> bool:
+    """A screenshot of a kind in big: the replay slows down and pauses for it and shows it large."""
+    return cue.kind == "screenshot" and shot_kind(cue) in big
 
 
 # Screenshot banner, like the game's achievement alert: a short heading and the name of what happened.

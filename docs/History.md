@@ -4,6 +4,14 @@ The session notes that used to be the "History" section of `NEXT_STEPS.md`, newe
 at the time: older entries may describe things that changed or were removed later. The current state is in
 `NEXT_STEPS.md`.
 
+### Cinematic: one screenshot style (2026-11-13)
+- The user asked to merge the two styles into one and remove the duplicate code: only level-ups show large and
+  pause the replay; the rest go to two columns (left and right, by turns, `SIDE_WIDTH` 0.22 → 0.26); the settings
+  choose which kinds show large (option "cine_big_shots", replacing "cine_side_photos"). Side pictures no longer
+  slow the replay (`SIDE_SLOW` and its ramp are gone). `PhotoOverlay` and `SideShots` share `polaroid`,
+  `draw_paper`, `draw_photo`, `draw_shot_banner` and `shot_tilt`; the window shares `_show_large` for big pictures
+  and clicked ones. Alerts always at the top centre. Tests: `desktop/tests/test_cinematic_shots.py`.
+
 ### Cinematic: screenshots at the side (2026-11-09)
 - The user found the screenshot pauses too long (about 8 s each: slow down, 5.5 s polaroid, speed up; ~60
   screenshots made ~8 minutes of standing still). After 16 questions (`docs/Cinematic_Side_Pictures.md`) the

@@ -104,11 +104,11 @@ were written at the time (older entries may describe things that changed later).
    The first real check is 0.17.1: does an installed 0.17.0 offer it and swap cleanly? Release routine: raise
    "## Version:" in the TOC, turn CHANGELOG "Unreleased" into the version, commit, push, run `--release`.
    Optional: a credit line for OpenMap (MIT) in the README for the world map tiles.
-11. Cinematic screenshots at the side (2026-11-09, design in `docs/Cinematic_Side_Pictures.md`, option
-   "cine_side_photos", on by default): the replay no longer stops for screenshots; they land in a pile of up to five
-   over the map's right edge, and only big moments slow it to half speed. Tested with unit tests and rendered frames
-   from a copy of the real database; not yet watched by the user in the app. Values to tune after watching:
-   `SIDE_GAP`, `SIDE_SLOW`, `SIDE_KEEP_INSIDE` (ui/cinematic.py) and `SIDE_WIDTH`, `SIDE_LIFE`,
+11. Cinematic screenshots (2026-11-09, one style since 2026-11-13; design in `docs/Cinematic_Side_Pictures.md`):
+   the kinds chosen in the settings (option "cine_big_shots", level-ups by default) pause the replay and show large
+   in the middle; all others land in two columns (up to five each) over the left and right edges while it goes on.
+   Tested with unit tests and rendered frames; not yet watched by the user in the app. Values to tune after
+   watching: `SIDE_GAP`, `SIDE_KEEP_INSIDE` (ui/cinematic.py) and `SIDE_WIDTH`, `SIDE_STACK`, `SIDE_LIFE`,
    `SIDE_STEP_*` (ui/cinematic_fx.py). The 3D branch (`investigate/3d-map-viewer`) picks it up when merged.
 
 ## Confirmed client facts
