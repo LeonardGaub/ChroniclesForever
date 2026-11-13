@@ -4,6 +4,37 @@ The session notes that used to be the "History" section of `NEXT_STEPS.md`, newe
 at the time: older entries may describe things that changed or were removed later. The current state is in
 `NEXT_STEPS.md`.
 
+### Cinematic: smoother 10× replay (2026-11-13)
+- The user found 10× laggy and asked whether route lines need culling. Measured on the user's own database
+  (copied, off screen, 1920×1080): at 10× the camera zooms about 1 % per frame, right at the old `LAYER_STEADY`, so
+  the old route's layer was dropped and the whole old route drawn directly for seconds (35–50 ms a frame), then a
+  new layer drawn in one frame (up to 130 ms). Line culling would not help close up: in cities 0–1 % of the old
+  lines lie on top of others closely enough to vanish (far out 45–80 %, where LOD and the whole-map layer serve).
+- `RouteItem` (`ui/cinematic_fx.py`) now draws the next layer in steps whenever the shown one drifts off, zoom or
+  not, placed ahead of where the camera is heading (`LAYER_LEAD`), begun by how soon the camera would leave
+  (`LAYER_RENEW`, hurried within `LAYER_RUNWAY`); the shown one serves scaled up to `LAYER_STOPGAP`. A layer for a
+  camera that only moved is copied from the shown one by whole pixels, and only pieces reaching out are drawn
+  (`_OldLayer.moved`, pixel for pixel the same). If the camera runs past a layer, the part of the view it misses
+  is drawn directly in strips instead of a whole layer at once. The whole map's layer is drawn in the background
+  from the start, bevelled joins on the old route halve the cost of dense roads, pins far off screen are skipped.
+- Result (frames over 50 ms / over 80 ms): middle of the journey 21 % / 21 → 6 % / 2, at 70 % 21 % / 28 → 2 % / 1.
+  Left: teleport and voyage zoom-outs (about 10 frames at 50–90 ms, too fast for any layer) and the cut's snapshot.
+- Second pass, same day (the user chose: draw in the background, teleport zoom-outs, a calmer camera at 10×):
+  - A thread does not help: PySide6 6.12 holds Python's lock through every Qt drawing call (measured). Instead
+    `RouteItem.work(deadline)` draws ahead in the time between frames (`CinematicWindow._route_work`, scheduled after
+    each route paint, stops `IDLE_MARGIN` before the next tick); a frame draws ahead only when the camera is about
+    to run past the shown layer. The video export keeps drawing within frames.
+  - `RouteItem.prepare(views)`: layers for a trip's pull-back, destination and coarse ones on the way (one pixel per
+    screen pixel, scales on a fixed ladder `COARSE_BASE`·`COARSE_STEP`ⁿ), asked for when a teleport or a step onto
+    the other continent comes within `PREPARE_AHEAD` (`_look_ahead`) and again at its start. While the camera zooms
+    too fast for a layer, the shown one serves down to 1/`RUSH_SMALLER`, and the rest of the view comes from a
+    coarser layer blown up at most `RUSH_BLOWUP` (prepared, kept in `spare`, or the whole map's).
+  - From `CALM_SPEED` (10×) the zoom holds at `ZOOM_OUT_FAST` (not for flights, standstills, deaths), changes
+    `CALM_SLOWER` times slower, and a city's frame is at least `CALM_FRAME` = 36 (50 showed the coarse world art
+    around Undercity).
+  - Result (frames over 50 ms / over 80 ms, 15 s at 10×, user's data): 50 % 20 % / 20 → 4 % / 2, 70 % 21 % / 28 →
+    1 % / 1, a sea crossing (89.4 %) 3 % / 9 → 0 % / 0; median frame 22–30 → 17–19 ms. Left: fast pans in towns.
+
 ### Cinematic: one screenshot style (2026-11-13)
 - The user asked to merge the two styles into one and remove the duplicate code: only level-ups show large and
   pause the replay; the rest go to two columns (left and right, by turns, `SIDE_WIDTH` 0.22 → 0.26); the settings

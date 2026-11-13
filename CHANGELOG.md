@@ -11,6 +11,10 @@ then turn "Unreleased" into the uploaded version and date.
 - Cinema: level-up screenshots stop the replay again and show large in the middle; all other screenshots land
   in two bigger columns at the left and right edges while the journey goes on. In the settings you choose
   which kinds of screenshots show large (level-ups, dungeons, achievements, your own, ...).
+- Cinema: the replay at 10× runs much more smoothly, above all in cities and while the camera zooms; the long
+  stutters (a tenth of a second and more) are nearly gone, teleports and sea crossings included.
+- Cinema at 10×: a calmer camera. It no longer zooms in and out for every moment, and in cities it stays far
+  enough out to show the streets around you instead of racing across them.
 
 ## 0.17.0 – 2026-11-13
 

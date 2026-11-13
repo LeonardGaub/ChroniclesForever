@@ -72,8 +72,10 @@
 from __future__ import annotations
 
 import bisect
+import dataclasses
 import math
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -106,6 +108,10 @@ from .screenshots import file_exists, load_thumbnail
 
 W, H = maps.ART_WIDTH, maps.ART_HEIGHT
 TICK_MS = 33
+IDLE_MARGIN = 0.004        # seconds before the next tick that the route stops drawing ahead
+PREPARE_AHEAD = 1.5        # real seconds before a teleport that its flight's route layers are drawn ahead
+COARSE_STEP = 3.5          # ... with a coarse one each this factor of zoom on the way (under cinematic_fx.RUSH_BLOWUP)
+COARSE_BASE = 2.5          # ... from the whole map's layer's scale (cinematic_fx.WORLD_LAYER_SCALE) up
 BASE_SPEED = 60            # game seconds per real second at 1x
 OPEN_FADE_MS = 650         # the window fading in when opened
 SPEEDS = (1, 2, 4, 10)
@@ -118,6 +124,10 @@ ZOOM_IN_CLOSE = 1.07       # ... and a little in when a moment is close, or whil
 ZOOM_SECONDS = 2.6         # time constant of zoom changes: slow, so the picture stays calm ...
 ZOOM_OUT_SECONDS = 1.8     # ... a little quicker zooming out, so a flight is soon seen from higher up
 FAST_FROM, FAST_TO = 0.12, 0.45   # marker speed (picture widths per second) where zooming out begins / is full
+CALM_SPEED = 10            # from this speed (×) the camera is calmer: the zoom holds at ZOOM_OUT_FAST (but on
+CALM_SLOWER = 2.0          # flights, standstills and deaths), changes this many times slower, and a city's frame
+CALM_FRAME = 36.0          # is at least this wide (world units; cities are 21-31, zones 60-230; wider shows the
+                           # coarse world art around a city)
 CLOSE_SECONDS = 2.5        # real seconds before a moment in which the camera moves in
 STILL_MODES = ("normal", "fast", "skip")
 STILL_FASTER = 8           # standstills run this many times faster in "fast" mode
@@ -455,6 +465,9 @@ class CinematicWindow(QWidget):
         self.ghost_spans = [(d.released, d.revived) for d in self.deaths if d.released is not None]
         self.teleports: list[Teleport] = teleports(self.route, self.deaths, start, end)
         self.teleport_departs = [tp.depart for tp in self.teleports]
+        self.prepared_for = None            # the coming flight the route's layers are drawn ahead for (_look_ahead)
+        self.scanned_to: float | None = None   # ... looked for up to this time
+        self.scan_zone = None               # ... (zone, end) of the last point looked at
         char = repo.character(character_id)
         self.char_name = char.name if char else ""
         self.char_color = theme.class_color(char.class_file if char else None)
@@ -621,6 +634,8 @@ class CinematicWindow(QWidget):
         self._build_controls()
 
         self.ramp = RAMP_SECONDS
+        self.tick_at: float | None = None   # time.perf_counter() of the last tick (the route draws ahead till the next)
+        self.idle_pending = False
         self.clock = QElapsedTimer()
         self.timer = QTimer(self)
         self.timer.setInterval(TICK_MS)
@@ -799,6 +814,7 @@ class CinematicWindow(QWidget):
         self.intro = None
         self.t = float(max(self.start, min(self.end, t)))
         self.cue_index = bisect.bisect_left(self.cue_times, self.t)
+        self.prepared_for = self.scanned_to = self.scan_zone = None
         self.ended = False
         self.ramp = RAMP_SECONDS
         self.hold = 0.0
@@ -928,8 +944,20 @@ class CinematicWindow(QWidget):
     # -- playback --------------------------------------------------------------------------
 
     def _tick(self) -> None:
+        self.tick_at = time.perf_counter()
         dt = min(0.1, self.clock.restart() / 1000) if self.clock.isValid() else TICK_MS / 1000
         self.advance(dt)
+
+    def _route_painted(self) -> None:
+        """After the route's paint, the rest of the frame's time goes to drawing its layers ahead (work)."""
+        if not self.idle_pending:
+            self.idle_pending = True
+            QTimer.singleShot(0, self._route_work)
+
+    def _route_work(self) -> None:
+        self.idle_pending = False
+        if self.route_item is not None and self.tick_at is not None:
+            self.route_item.work(self.tick_at + TICK_MS / 1000 - IDLE_MARGIN)
 
     def advance(self, dt: float) -> None:
         """One step of real time dt (seconds): animations and overlays, then the replay unless a picture is
@@ -1006,6 +1034,7 @@ class CinematicWindow(QWidget):
         self.t = t
         self._crossings(before, t)
         self._render()
+        self._look_ahead()
         if self.ended:
             self._finish()
 
@@ -1445,9 +1474,15 @@ class CinematicWindow(QWidget):
         return min(vw / fw, vh / fh) * ZOOM * self.zoom
 
     def _zone_frame(self, zone: int | None) -> tuple[float, float] | None:
-        """A zone's size on the seamless world map (world units)."""
+        """A zone's size on the seamless world map (world units). From CALM_SPEED on, a city's frame is widened to
+        CALM_FRAME: crossed in a blink at that speed, the camera whipped across it."""
         rect = maps.world_rect(zone, self.route.map_infos)
-        return ((rect[2] - rect[0]) * W, (rect[3] - rect[1]) * H) if rect else None
+        if not rect:
+            return None
+        w, h = (rect[2] - rect[0]) * W, (rect[3] - rect[1]) * H
+        if self.speed >= CALM_SPEED and w < CALM_FRAME:
+            w, h = CALM_FRAME, h * CALM_FRAME / w
+        return w, h
 
     def _follow_frame(self, jump: bool) -> None:
         """The seamless view's frame drifts towards the size of the zone the player is in (in log space, so
@@ -1473,8 +1508,13 @@ class CinematicWindow(QWidget):
             width = max(1, self.view.viewport().width())
             speed = moved * scale / width / dt            # picture widths per second
             self.screen_speed += (speed - self.screen_speed) * smooth(dt, 1.0)
+        calm = self.speed >= CALM_SPEED
         if taxi:
             target = ZOOM_OUT_TAXI
+        elif calm and not dead and self._still_at(self.t) is None:
+            # At 10x the marker nearly always races and a moment is nearly always close: following both made the
+            # zoom breathe in and out all the time. It holds a little out instead.
+            target = ZOOM_OUT_FAST
         elif self.screen_speed > FAST_FROM:
             target = 1 - (1 - ZOOM_OUT_FAST) * clamp((self.screen_speed - FAST_FROM) / (FAST_TO - FAST_FROM))
         elif dead or self._still_at(self.t) is not None or self._moment_close():
@@ -1485,7 +1525,8 @@ class CinematicWindow(QWidget):
             self.camera = QPointF(head)
             self.world_cut = True
         else:
-            self.zoom += (target - self.zoom) * smooth(dt, ZOOM_OUT_SECONDS if target < self.zoom else ZOOM_SECONDS)
+            tau = ZOOM_OUT_SECONDS if target < self.zoom else ZOOM_SECONDS
+            self.zoom += (target - self.zoom) * smooth(dt, tau * (CALM_SLOWER if calm else 1))
             self.camera = lerp_point(self.camera, head, smooth(dt, FOLLOW_SECONDS))
             # Never let the marker drift out of the middle of the picture.
             scale = self._scale()
@@ -1531,6 +1572,9 @@ class CinematicWindow(QWidget):
         """The route, pins, marker and light on the new map art; the camera starts over (fade: in from black)."""
         scene = self.view.scene()
         self.route_item = RouteItem(self.route.segments(view, self.start, self.end), self.colors, self.ghost_spans)
+        if not self.exporting:                  # the video export has no time between frames: it draws within them
+            self.route_item.idle = True
+            self.route_item.on_painted = self._route_painted
         scene.addItem(self.route_item)
         self.pins = PinsItem(self._pins_for(view))
         scene.addItem(self.pins)
@@ -1581,25 +1625,110 @@ class CinematicWindow(QWidget):
     def _start_world_voyage(self, old: int, new: int, point) -> bool:
         """A trip to the other continent on the seamless map: the camera pulls back until the world is in view,
         the player crosses the sea on an arc, and the camera dives in again. False if it is none."""
+        if not self._crosses_continents(old, new) or self._after_break(point):
+            return False
+        voyage = self._crossing(new, self.t)
+        if voyage is None:
+            return False
+        voyage.line = self._flight_line(VOYAGE_LINE, 3, Qt.PenStyle.DashLine)
+        self.marker.set_mode("walk")
+        self.voyage = voyage
+        self._prepare_route(self.voyage)
+        self._travel(0.0)
+        return True
+
+    def _crosses_continents(self, old: int | None, new: int | None) -> bool:
         ca, cb = self.route.continent_or_self(old), self.route.continent_or_self(new)
-        if ca == cb or ca not in maps.CONTINENT_IN_WORLD or cb not in maps.CONTINENT_IN_WORLD:
-            return False
-        if self._after_break(point):
-            return False
-        spot = self.route.glide(self.t, maps.WORLD)
+        return ca != cb and ca in maps.CONTINENT_IN_WORLD and cb in maps.CONTINENT_IN_WORLD
+
+    def _crossing(self, new: int, arrive: float) -> _Voyage | None:
+        """The trip to zone new on the other continent, arriving at time arrive, from where the camera is now."""
+        spot = self.route.glide(arrive, maps.WORLD)
         xy = self.route.project(*spot, maps.WORLD) if spot else None
         frame = self._zone_frame(new)
         if xy is None or frame is None or self.last_head is None or self.camera is None:
-            return False
+            return None
         target = QPointF(xy[0] * W, xy[1] * H)
         start, end = self._scale(), self._scale(frame)
         over = min(self._map_fit(), start, end)
-        line = self._flight_line(VOYAGE_LINE, 3, Qt.PenStyle.DashLine)
-        self.marker.set_mode("walk")
-        self.voyage = _Voyage(new, QPointF(self.camera), QRectF(0, 0, W, H).center(), target, start, over, end,
-                              QPointF(self.last_head), target, line)
-        self._travel(0.0)
-        return True
+        return _Voyage(new, QPointF(self.camera), QRectF(0, 0, W, H).center(), target, start, over, end,
+                       QPointF(self.last_head), target)
+
+    def _prepare_route(self, voyage: _Voyage) -> None:
+        """The route's layers for the trip's views, drawn while it pulls back (or ahead, _look_ahead)."""
+        if self.route_item is not None:
+            self.route_item.prepare(self._flight_views(voyage))
+
+    @staticmethod
+    def _flight_views(voyage: _Voyage) -> list[tuple[float, QPointF, bool]]:
+        """(scale, centre, coarse) of the views a trip's camera needs layers for: from high up, the destination,
+        and on the way out and in coarse ones, which fill in around the sharper layer while the camera rushes
+        past. The coarse ones' scales are steps of COARSE_STEP up from the whole map's layer, the same whatever the
+        camera's zoom when the trip was seen coming (_look_ahead), so the ones drawn ahead are the ones asked for."""
+        out_end, in_start = voyage.out, voyage.out + voyage.across
+        path = [dataclasses.replace(voyage, age=voyage.life * k / 60, line=None).camera() for k in range(61)]
+        ladder = [COARSE_BASE * COARSE_STEP ** k for k in range(1, 8)]
+        ways = []
+        for near, ages in ((voyage.start_scale, (0, out_end)), (voyage.end_scale, (in_start, voyage.life))):
+            stretch = [(s, c) for k, (s, c) in enumerate(path) if ages[0] <= voyage.life * k / 60 <= ages[1]]
+            way = []
+            for scale in reversed(ladder):
+                if not (stretch and voyage.over_scale < scale * COARSE_STEP and scale < near):
+                    continue
+                # Centred where the camera is halfway through the stretch this one fills in.
+                _, center = min(stretch, key=lambda sc: abs(math.log(sc[0] / (scale * COARSE_STEP ** 0.5))))
+                way.append((scale, center, True))
+            ways.append(way)
+        # In the order they are needed: on the way out, high up, the destination, on the way in.
+        return ways[0] + [(voyage.over_scale, voyage.over_center, False), (voyage.end_scale, voyage.end, False)] \
+            + ways[1][::-1]
+
+    def _teleport_plan(self, tp: Teleport, origin: QPointF):
+        """(zone, origin, target, start scale, scale from high up, end scale) of a teleport's flight from origin;
+        None if the destination's frame is unknown."""
+        zone = self.route.view_for(self.route.point_at(tp.arrive))
+        frame = self._zone_frame(zone) or self.frame_size
+        if frame is None:
+            return None
+        target = QPointF(tp.target[0] * W, tp.target[1] * H)
+        area = self.picture_area()
+        start, end = self._scale(), self._scale(frame)
+        dx, dy = abs(target.x() - origin.x()), abs(target.y() - origin.y())
+        fit = min(area.width() / max(1e-6, dx * FLIGHT_MARGIN), area.height() / max(1e-6, dy * FLIGHT_MARGIN))
+        return zone, origin, target, start, min(start * 0.8, end * 0.8, fit), end
+
+    def _look_ahead(self) -> None:
+        """A teleport or a trip to the other continent coming within PREPARE_AHEAD real seconds: the route's layers
+        for its flight are drawn ahead (in the time between frames), so the camera's fast pull-back finds them
+        ready."""
+        if self.route_item is None or self.view_map != maps.WORLD or self.last_head is None or self.camera is None:
+            return
+        horizon = self.t + self.speed * BASE_SPEED * PREPARE_AHEAD
+        i = bisect.bisect_left(self.teleport_departs, self.t)
+        if i < len(self.teleports) and self.teleport_departs[i] <= horizon:
+            if self.prepared_for != ("teleport", i):
+                self.prepared_for = ("teleport", i)
+                tp = self.teleports[i]
+                plan = self._teleport_plan(tp, QPointF(self.last_head))
+                if plan is not None:
+                    zone, origin, target, start, over, end = plan
+                    self._prepare_route(_Voyage(zone, QPointF(self.camera), lerp_point(origin, target, 0.5), target,
+                                                start, over, end, origin, target,
+                                                kind="spirit" if tp.spirit else "teleport"))
+            return
+        # The points coming into the horizon since the last frame: a step onto the other continent?
+        scanned, self.scanned_to = self.scanned_to, horizon
+        for p in self.route.points_in(max(self.t, scanned if scanned is not None else self.t), horizon):
+            zone = self.route.view_for(p)
+            last, self.scan_zone = self.scan_zone, (zone, p.end)
+            if (last is not None and zone is not None and last[0] is not None and zone != last[0]
+                    and p.time - last[1] <= VOYAGE_GAP and self._crosses_continents(last[0], zone)
+                    and self.prepared_for != ("sea", p.time)):
+                self.prepared_for = ("sea", p.time)
+                voyage = self._crossing(zone, p.time)
+                if voyage is not None:
+                    self._prepare_route(voyage)
+                return
 
     def _start_teleport(self, before: float) -> bool:
         """A teleport left between the last picture and now flies (seamless map): the camera pulls back until
@@ -1609,21 +1738,18 @@ class CinematicWindow(QWidget):
         if i >= len(self.teleports) or self.teleport_departs[i] >= self.t:
             return False
         tp = self.teleports[i]
-        zone = self.route.view_for(self.route.point_at(tp.arrive))
-        frame = self._zone_frame(zone) or self.frame_size
-        if frame is None or self.camera is None or self.last_head is None:
+        if self.camera is None or self.last_head is None:
             return False
-        origin, target = QPointF(self.last_head), QPointF(tp.target[0] * W, tp.target[1] * H)
-        area = self.picture_area()
-        start, end = self._scale(), self._scale(frame)
-        dx, dy = abs(target.x() - origin.x()), abs(target.y() - origin.y())
-        fit = min(area.width() / max(1e-6, dx * FLIGHT_MARGIN), area.height() / max(1e-6, dy * FLIGHT_MARGIN))
-        over = min(start * 0.8, end * 0.8, fit)
+        plan = self._teleport_plan(tp, QPointF(self.last_head))
+        if plan is None:
+            return False
+        zone, origin, target, start, over, end = plan
         kind = "spirit" if tp.spirit else "teleport"
         color = GHOST_COLOR if tp.spirit else ARCANE_COLOR
         line = self._flight_line(with_alpha(color, 210), 2.6, Qt.PenStyle.DotLine)
         self.voyage = _Voyage(zone, QPointF(self.camera), lerp_point(origin, target, 0.5), target, start, over, end,
                               origin, target, line, kind=kind)
+        self._prepare_route(self.voyage)
         self.t = self.rendered_t = float(tp.arrive)
         self.marker.set_mode("ghost" if tp.spirit else "flight")
         if self.pins:

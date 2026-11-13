@@ -40,9 +40,9 @@ import random
 import time
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QImage, QLinearGradient, QPainter, QPainterPath,
-                           QPen, QPixmap, QPolygonF, QRadialGradient, QTransform)
+                           QPen, QPixmap, QPolygonF, QRadialGradient, QRegion, QTransform)
 from PySide6.QtWidgets import QGraphicsColorizeEffect, QGraphicsItem, QGraphicsView, QWidget
 
 from ..domain import maps
@@ -80,8 +80,21 @@ GHOST_DOTS = (0.1, 2.2)    # dotted line of the corpse run, in pen widths
 ROUTE_CHUNK = 96           # lines per piece of the route (pieces outside the view are not drawn)
 LAYER_MARGIN = 0.25        # the old route's cached layer reaches this share of the view past each edge
 LAYER_ZOOM = 1.12          # ... and the next one is drawn once the zoom moved further than this factor
-LAYER_BUDGET = 0.004       # seconds per frame for drawing the next layer
-LAYER_STEADY = 0.01        # ... which starts once the zoom changes less than this (log) per frame
+LAYER_LEAD = 0.2           # ... and is moved up to this share of the view ahead, where the camera is heading
+LAYER_LEAD_FRAMES = 16     # ... as far as it goes in this many frames
+LAYER_RENEW = 24           # the next layer is begun once the camera would leave the shown one in this many frames
+LAYER_BUDGET = 0.006       # seconds per frame for drawing the next layer ...
+LAYER_HURRY = 0.012        # ... while the camera would leave the shown one within LAYER_RUNWAY frames, or it is
+LAYER_RUNWAY = 10          # further off than LAYER_ZOOM² (or far out the whole map's)
+LAYER_STOPGAP = 1.5        # the shown layer serves, scaled, until the zoom is this factor off (the next one comes)
+LAYER_COVER = 0.6          # ... and while it covers this share of the view (the rest drawn directly meanwhile)
+LAYER_RUSH = 0.04          # zooming faster than this (log) per frame, no layer is begun: it would be outdated ...
+RUSH_SMALLER = 8           # ... and the shown one serves down to this many times smaller (still sharp) ...
+RUSH_COVER = 0.05          # ... while it covers this share of the view; the rest from a coarser layer ...
+RUSH_BLOWUP = 4            # ... shown up to this many times larger (a little blurred while it rushes past)
+SPARE_LAYERS = 5           # whole layers kept for showing again (zooming back, a teleport's views) ...
+SPARE_FRAMES = 150         # ... for this many frames; prepared ones (RouteItem.prepare) apart, until used or ...
+PREPARED_FRAMES = 300      # ... this many frames after they were drawn
 LOD_PIXEL = 0.6            # zoomed out, route points closer than this (screen px) are left out
 LOD_BASE = 0.02            # ... in steps of scene units doubling from this one
 WORLD_LAYER_SCALE = 2.5    # screen px per scene unit of the whole map's layer
@@ -280,27 +293,67 @@ def _plate(painter: QPainter, rect: QRectF, stops, radius: float = 0.0) -> None:
 class _OldLayer:
     """The route older than the trail, drawn once and reused while the camera stays near it: its outlines (an
     alpha mask) and its lines, each at the old route's alpha, so a road walked twice looks stronger as before.
-    Pieces are only ever added whole and in order, so the layer looks as if the old route had been drawn at once."""
+    Pieces are only ever added whole and in order, so the layer looks as if the old route had been drawn at once.
+
+    A layer may be made from another (source) at the same scale, moved by whole pixels: only the pieces reaching
+    out of the source are drawn, then the part both share is copied over from the source (RouteItem._old_layer)."""
 
     def __init__(self, view_transform: QTransform, rect: QRectF, dpr: float, segments: int):
+        """A layer showing rect (in view coordinates of view_transform)."""
+        self._setup(view_transform * QTransform.fromTranslate(-rect.left(), -rect.top()), rect.size(), dpr, segments)
+
+    def _setup(self, to_layer: QTransform, size, dpr: float, segments: int) -> None:
         self.dpr = dpr
-        self.scale = view_transform.m11()
-        self.to_layer = view_transform * QTransform.fromTranslate(-rect.left(), -rect.top())   # scene -> layer
-        self.from_layer = self.to_layer.inverted()[0]
-        to_scene = view_transform.inverted()[0]
-        self.scene_rect = to_scene.mapRect(rect)
-        mx, my = rect.width() * LAYER_MARGIN / (1 + 2 * LAYER_MARGIN) / 2, \
-            rect.height() * LAYER_MARGIN / (1 + 2 * LAYER_MARGIN) / 2
-        self.inner = to_scene.mapRect(rect.adjusted(mx, my, -mx, -my))   # past this, a new layer is prepared
-        size = QSize(math.ceil(rect.width() * dpr), math.ceil(rect.height() * dpr))
-        self.outline = QImage(size, QImage.Format.Format_Alpha8)
-        self.lines = QImage(size, QImage.Format.Format_ARGB32_Premultiplied)
+        self.to_layer = to_layer                                   # scene -> layer
+        self.scale = to_layer.m11()
+        self.from_layer = to_layer.inverted()[0]
+        self.scene_rect = self.from_layer.mapRect(QRectF(0, 0, size.width(), size.height()))
+        pixels = QSize(math.ceil(size.width() * dpr), math.ceil(size.height() * dpr))
+        self.outline = QImage(pixels, QImage.Format.Format_Alpha8)
+        self.lines = QImage(pixels, QImage.Format.Format_ARGB32_Premultiplied)
         for image in (self.outline, self.lines):
             image.setDevicePixelRatio(dpr)
             image.fill(0)
         self.done = [0] * segments          # per segment: the lines up to this point are on the layer
+        self.asked: list[int] | None = None   # RouteItem._grow: the last point per segment it was grown to in full
+        self.used = 0                         # RouteItem.frame it last served in
+        self.coarse = False                   # only fills in, blown up (RouteItem.prepare)
         pad = 8 / self.scale
         self.cull = self.scene_rect.adjusted(-pad, -pad, pad, pad)
+        self.source: _OldLayer | None = None   # copied from this one once its pieces reaching out are drawn
+        self.shift = (0, 0)                     # ... from this pixel of it
+        self.keep = QRectF()                    # ... so pieces within this (scene) are left to the copy
+        self.strip = QRegion()                  # ... and lines are drawn only here (layer coordinates)
+
+    @classmethod
+    def moved(cls, source: _OldLayer, area: QRectF) -> _OldLayer:
+        """A layer at source's scale covering about area (scene), placed whole pixels from source."""
+        d = source.dpr
+        corner = source.to_layer.map(area.topLeft())
+        kx, ky = round(corner.x() * d), round(corner.y() * d)
+        layer = cls.__new__(cls)
+        layer._setup(source.to_layer * QTransform.fromTranslate(-kx / d, -ky / d),
+                     area.size() * source.scale, d, len(source.done))
+        layer.source, layer.shift = source, (kx, ky)
+        pad = 8 / source.scale
+        layer.keep = source.scene_rect.adjusted(pad, pad, -pad, -pad)
+        # Lines are drawn only where the copy does not reach (and a little into it, to be safe).
+        shared = QRectF(-kx / d, -ky / d, source.lines.width() / d, source.lines.height() / d).adjusted(2, 2, -2, -2)
+        whole = QRect(-2, -2, math.ceil(layer.lines.width() / d) + 4, math.ceil(layer.lines.height() / d) + 4)
+        layer.strip = QRegion(whole).subtracted(QRegion(QRect(
+            QPoint(math.ceil(shared.left()), math.ceil(shared.top())),
+            QPoint(math.floor(shared.right()) - 1, math.floor(shared.bottom()) - 1))))
+        return layer
+
+    def take_source(self) -> None:
+        """Copies the part shared with the source over (its pieces are the same up to the same point)."""
+        d = self.dpr
+        for mine, theirs in ((self.lines, self.source.lines), (self.outline, self.source.outline)):
+            p = QPainter(mine)
+            p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+            p.drawImage(QPointF(-self.shift[0] / d, -self.shift[1] / d), theirs)
+            p.end()
+        self.source, self.keep, self.strip = None, QRectF(), QRegion()
 
     def ratio(self, view_transform: QTransform) -> float:
         return view_transform.m11() / self.scale
@@ -328,11 +381,16 @@ class RouteItem(QGraphicsItem):
     The route is cut into pieces of ROUTE_CHUNK lines; pieces outside the view are skipped. Whole pieces older
     than the trail are kept on an _OldLayer while the camera stays near, so a frame draws only the trail, the glow
     and the rest of the old route since the last whole piece (old flight paths too: their dashes stand still, only
-    the trail's move). When the
-    camera nears the layer's edge or zooms, a new layer is drawn a few pieces per frame (LAYER_BUDGET) and takes
-    over once complete. While the camera zooms fast (flights between zones) the old route is drawn directly, far
-    out from a layer of the whole map; once it is steady again a layer is drawn at once. Zoomed out, points closer
-    than about a pixel are left out (_points)."""
+    the trail's move). When the camera nears the layer's edge or zooms, a new layer is drawn in steps while the old
+    one serves on, scaled, and takes over once complete. Far out (flights between zones) a layer of the whole map
+    serves. In the window (idle) the steps are drawn between frames (work), a frame draws ahead only when the camera
+    is about to run past the shown layer; elsewhere (the video export, tests) a few pieces per frame (LAYER_BUDGET).
+    Python's lock is held through every Qt drawing call, so a thread would not help; the time between frames does.
+
+    Layers for views coming soon (a teleport's or voyage's pull-back and destination, prepare) are drawn ahead. While
+    the camera zooms too fast for a layer of its own, the shown one serves much smaller and covering only part of
+    the view, and the rest comes from a coarser layer blown up a little (a prepared one, a kept one, the whole map's);
+    only without any is it drawn directly. Zoomed out, points closer than about a pixel are left out (_points)."""
 
     def __init__(self, segments, colors: RouteColors, ghost_spans=()):
         super().__init__()
@@ -365,9 +423,17 @@ class RouteItem(QGraphicsItem):
         self.phase = 0.0
         self.layer: _OldLayer | None = None          # the one shown
         self.next_layer: tuple[_OldLayer, list[int]] | None = None   # one being drawn, and how far it goes
-        self.layered = False                          # a layer was drawn for this map
         self.world_layer: _OldLayer | None = None    # the whole map, far out (zooming fast on a flight)
         self.last_scale: float | None = None
+        self.last_center: QPointF | None = None
+        self.gap: list[QRectF] = []                  # the parts of the view the shown layer does not reach (scene)
+        self.fallback: _OldLayer | None = None       # ... shown there from this coarser layer (else drawn directly)
+        self.spare: list[_OldLayer] = []             # whole layers kept a while: shown again, or as a fallback
+        self.prepared: list[_OldLayer] = []          # layers drawn ahead for views coming soon (prepare)
+        self.idle = False                            # the window gives it the time between frames (work)
+        self.on_painted = None                       # ... and is told after each paint
+        self._firsts: list[int] | None = None        # where the trail began at the last paint, per segment
+        self.frame = 0
         self._pens: dict = {}
         self._lod: dict[tuple[int, int, int], list[QPointF]] = {}   # simplified pieces, see _points
 
@@ -416,6 +482,9 @@ class RouteItem(QGraphicsItem):
         key = (OUTLINE.rgba() if outline else color.rgba(), outline, taxi)
         if key not in self._pens:
             pen = self._pen(OUTLINE, 5, 90, False) if outline else self._pen(color, 3, 120, False)
+            # Bevelled joins look the same at these widths and draw twice as fast where roads are walked often
+            # (the joins' round arcs were half the work of a layer).
+            pen.setJoinStyle(Qt.PenJoinStyle.BevelJoin)
             if taxi:
                 pen.setDashPattern(list(DASH))
             self._pens[key] = pen
@@ -500,14 +569,19 @@ class RouteItem(QGraphicsItem):
     def _grow(self, layer: _OldLayer, upto: list[int], budget: float | None = None):
         """Adds the whole pieces up to upto (per segment) to the layer, in order. With a budget (seconds), it stops
         when that is used up and returns False if something is left; else returns True."""
-        todo = [(k, d, self._whole(k, f)) for k, (d, f) in enumerate(zip(layer.done, upto))]
+        asked = layer.asked                     # the last upto it was grown to in full: only changes are looked at
+        ks = range(len(upto)) if asked is None else [k for k, (a, f) in enumerate(zip(asked, upto)) if a != f]
+        todo = [(k, layer.done[k], self._whole(k, upto[k])) for k in ks]
         todo = [(k, d, w) for k, d, w in todo if w > d]
         if not todo:
+            layer.asked = list(upto)
             return True
         clock = time.perf_counter()
         painters = [QPainter(layer.outline), QPainter(layer.lines)]
         for p in painters:
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            if layer.source is not None:
+                p.setClipRegion(layer.strip)
             p.setTransform(layer.to_layer)
         finished = True
         for k, done, whole in todo:
@@ -516,7 +590,7 @@ class RouteItem(QGraphicsItem):
             while i < len(pieces) and pieces[i][1] <= whole:
                 first, last, color, box = pieces[i]
                 i += 1
-                if last <= done or not layer.cull.intersects(box):
+                if last <= done or not layer.cull.intersects(box) or layer.keep.contains(box):
                     continue
                 line = self._points(k, i - 1, layer.scale)
                 painters[0].setPen(self._old_pen(color, True))
@@ -532,18 +606,110 @@ class RouteItem(QGraphicsItem):
             layer.done[k] = whole
         for p in painters:
             p.end()
+        layer.asked = list(upto) if finished else None
         return finished
+
+    def _draw_gap(self, painter: QPainter, done: list[int], pens, scale: float, outline: bool) -> None:
+        """The layer's lines (up to done, per segment) where the view reaches past the layer (self.gap): from the
+        fallback layer (its outlines or lines), else directly with pens(segment)(colour)."""
+        for strip in self.gap:
+            painter.save()
+            painter.setClipRect(strip, Qt.ClipOperation.IntersectClip)
+            if self.fallback is not None:
+                self.fallback.draw(painter, self.fallback.outline if outline else self.fallback.lines)
+            else:
+                for k, upto in enumerate(done):
+                    self._draw_old(painter, k, 0, upto, pens(k), strip, scale)
+            painter.restore()
+
+    def _build(self, layer: _OldLayer, target: list[int], budget: float | None = None) -> bool:
+        """Grows a next layer up to target (a moved one: as far as its source goes, then copies the source over);
+        True once it is complete."""
+        if layer.source is None:
+            return self._grow(layer, target, budget)
+        if not self._grow(layer, layer.source.done, budget):
+            return False
+        layer.take_source()
+        return True
 
     def _view(self) -> QGraphicsView | None:
         scene = self.scene()
         views = scene.views() if scene is not None else []
         return views[0] if views else None
 
+    def prepare(self, views: list[tuple[float, QPointF, bool]]) -> None:
+        """Layers for views the camera will show soon ((scale, centre, coarse) each: a teleport's or voyage's view
+        from high up and its destination; coarse ones on the way between, which only ever fill in, blown up a
+        little, and so are drawn at one pixel per screen pixel whatever the screen's density), drawn ahead in the
+        time between frames. While the camera zooms there too fast for a layer of its own, they serve, scaled."""
+        view = self._view()
+        if view is None:
+            return
+        viewport = QRectF(view.viewport().rect())
+        mx, my = viewport.width() * LAYER_MARGIN, viewport.height() * LAYER_MARGIN
+        prepared = []
+        for scale, center, coarse in views:
+            if scale <= WORLD_LAYER_SCALE * LAYER_ZOOM ** 2:
+                continue                        # far out: the whole map's layer serves
+            dpr = 1.0 if coarse else view.devicePixelRatioF()
+            transform = QTransform(scale, 0, 0, scale, viewport.width() / 2 - center.x() * scale,
+                                   viewport.height() / 2 - center.y() * scale)
+            seen = transform.inverted()[0].mapRect(viewport)
+            # Asked again (when the teleport comes after being seen coming): the one under way or done serves.
+            known = [p for p in self.prepared + self.spare + [self.layer] if p is not None and p.dpr == dpr
+                     and p.coarse == coarse and abs(math.log(p.ratio(transform))) < 0.05
+                     and p.scene_rect.contains(seen)]
+            if known:
+                if known[0] in self.prepared:
+                    prepared.append(known[0])   # under way or done: kept
+                continue
+            layer = _OldLayer(transform, viewport.adjusted(-mx, -my, mx, my), dpr, len(self.segs))
+            layer.coarse = coarse
+            prepared.append(layer)
+        self.prepared = prepared
+
+    def work(self, deadline: float) -> None:
+        """Draws ahead until deadline (time.perf_counter()), between frames: the next layer, layers prepared for
+        coming views, the whole map's layer. A frame then only draws what it must (LAYER_RUNWAY)."""
+        firsts = self._firsts
+        if firsts is None:
+            return
+        for layer in self.prepared:                 # first: a teleport is coming (or under way)
+            if layer.asked is not None:
+                continue                            # done (kept up when it serves)
+            if time.perf_counter() >= deadline or not self._grow(layer, firsts, deadline - time.perf_counter()):
+                return
+            layer.used = self.frame
+        if self.next_layer is not None and time.perf_counter() < deadline:
+            new, target = self.next_layer
+            if not self._build(new, target, deadline - time.perf_counter()):
+                return
+            self.next_layer = None
+            self._shelve(self.layer)
+            self.layer = new
+            self.update()
+        if self.world_layer is not None and time.perf_counter() < deadline:
+            self._grow(self.world_layer, firsts, deadline - time.perf_counter())
+
+    def _shelve(self, layer: _OldLayer | None) -> None:
+        """Keeps a whole layer a while (SPARE_LAYERS at most, the least recently used go first)."""
+        if layer is None or layer is self.world_layer or layer.source is not None or layer in self.spare:
+            return
+        layer.used = self.frame
+        self.spare.append(layer)
+        self.spare.sort(key=lambda s: -s.used)
+        del self.spare[SPARE_LAYERS:]
+
     def _old_layer(self, painter: QPainter, firsts: list[int]) -> tuple[_OldLayer | None, QRectF | None]:
         """(the old route's layer grown up to firsts, per segment the point where the trail begins; the view in
         scene coordinates, padded by a line's width). The layer is None while there is none for the view (all the
-        old route is drawn directly then, as while the camera zooms fast on a flight); both are None without a
-        view."""
+        old route is drawn directly then, as while the camera zooms very fast); both are None without a view.
+
+        At 10x the camera zooms a little almost every frame (following the zone's size, pulling out while the
+        marker races). So the next layer is drawn in steps whenever the shown one drifts off, zoom or not, while
+        the shown one serves on, scaled (up to LAYER_STOPGAP). Waiting for the camera to hold still meant drawing
+        the whole old route directly for seconds on end, and then a whole new layer in one frame."""
+        self.gap = []
         view = self._view()
         if view is None:
             return None, None
@@ -556,76 +722,167 @@ class RouteItem(QGraphicsItem):
         pad = 8 / scale
         cull = visible.adjusted(-pad, -pad, pad, pad)
         dpr = painter.device().devicePixelRatioF()
-        steady = self.last_scale is not None and abs(math.log(scale / self.last_scale)) < LAYER_STEADY
+        rushing = self.last_scale is not None and abs(math.log(scale / self.last_scale)) > LAYER_RUSH
         self.last_scale = scale
+        center, last = visible.center(), self.last_center
+        self.last_center = center
+        dx, dy = (center.x() - last.x(), center.y() - last.y()) if last is not None else (0.0, 0.0)  # per frame
+
+        def ahead(moved: float, size: float) -> float:
+            return clamp(moved * scale * LAYER_LEAD_FRAMES, -LAYER_LEAD * size, LAYER_LEAD * size)
+
         mx, my = viewport.width() * LAYER_MARGIN, viewport.height() * LAYER_MARGIN
-        area = viewport.adjusted(-mx, -my, mx, my)
+        area = viewport.adjusted(-mx, -my, mx, my).translated(ahead(dx, viewport.width()),
+                                                              ahead(dy, viewport.height()))
 
         def fresh() -> _OldLayer:
             return _OldLayer(transform, area, dpr, len(self.segs))
 
-        def usable(layer: _OldLayer) -> bool:
-            # Not one drawn at a much other zoom: zooming in on and on (diving in after a teleport) kept a layer
-            # from far out, blown up and blurred, as long as the camera never held still for a new one.
-            return (layer.dpr == dpr and layer.scene_rect.contains(visible)
-                    and 1 / LAYER_ZOOM ** 2 <= layer.ratio(transform) <= LAYER_ZOOM ** 2
-                    and not any(f < d for f, d in zip(firsts, layer.done)))
+        def runway(layer: _OldLayer) -> float:
+            """Frames until the camera, going on like this, leaves the layer."""
+            r, frames = layer.scene_rect, math.inf
+            for moved, room in ((dx, r.right() - visible.right()), (-dx, visible.left() - r.left()),
+                                (dy, r.bottom() - visible.bottom()), (-dy, visible.top() - r.top())):
+                if moved > 1e-9:
+                    frames = min(frames, room / moved)
+            return frames
 
+        def fits(layer: _OldLayer, zoom: float, cover: float = 1.0, smaller: float | None = None) -> bool:
+            # Not one drawn at a much other zoom: zooming in on and on (diving in after a teleport) would blow a
+            # layer from far out up, blurred. Shown smaller (smaller: down to this share) it stays sharp.
+            ratio = layer.ratio(transform)
+            if layer.dpr != dpr and not layer.coarse or not (smaller or 1 / zoom) <= ratio <= zoom:
+                return False
+            if cover >= 1.0:
+                return layer.scene_rect.contains(visible)
+            shared = layer.scene_rect.intersected(visible)
+            return shared.width() * shared.height() >= cover * visible.width() * visible.height()
+
+        def went_back(layer: _OldLayer) -> bool:
+            return any(f < d for f, d in zip(firsts, layer.done))
+
+        def serves(layer: _OldLayer) -> bool:
+            """Can be the shown layer this frame: while zooming too fast for a new one, also much smaller and
+            covering only part of the view (the rest from a fallback)."""
+            if layer.coarse:
+                return False
+            if rushing:
+                return fits(layer, LAYER_STOPGAP, RUSH_COVER, 1 / RUSH_SMALLER)
+            return fits(layer, LAYER_STOPGAP, LAYER_COVER)
+
+        def nearness(layer: _OldLayer) -> tuple:
+            shared = layer.scene_rect.intersected(visible)
+            return (-shared.width() * shared.height(), abs(math.log(layer.ratio(transform))))
+
+        self.frame += 1
+        self.fallback = None
         layer = self.layer
-        if layer is not None and any(f < d for f, d in zip(firsts, layer.done)):
-            self.layer = layer = self.next_layer = None      # time went back
-        if layer is not None and not usable(layer):
+        if layer is not None and went_back(layer):
+            self.layer = layer = self.next_layer = None
+        self.spare = [s for s in self.spare if not went_back(s) and self.frame - s.used <= SPARE_FRAMES]
+        self.prepared = [p for p in self.prepared if not went_back(p)
+                         and (p.asked is None or self.frame - p.used <= PREPARED_FRAMES)]
+        ready = [p for p in self.prepared if p.asked is not None]
+        if self.next_layer is not None and (went_back(self.next_layer[0])
+                                            or not fits(self.next_layer[0], LAYER_ZOOM ** 2)):
+            self.next_layer = None                  # the camera went on before it was done: started anew
+        if layer is not None and not serves(layer):
+            self._shelve(layer)
             self.layer = layer = None               # moved or zoomed past it
-        if self.next_layer is not None and not (usable(self.next_layer[0]) and 1 / LAYER_ZOOM ** 2
-                                                <= self.next_layer[0].ratio(transform) <= LAYER_ZOOM ** 2):
-            self.next_layer = None                  # the camera went on: started again once it is steady
+        if layer is None or not fits(layer, LAYER_ZOOM ** 2):
+            # A kept or prepared one may serve better (a teleport's view from high up, its destination).
+            better = sorted((s for s in self.spare + ready if serves(s)), key=nearness)
+            if better and (layer is None or nearness(better[0]) < nearness(layer)):
+                (self.spare if better[0] in self.spare else self.prepared).remove(better[0])
+                self._shelve(layer)
+                self.layer = layer = better[0]
         far = scale <= WORLD_LAYER_SCALE * LAYER_ZOOM ** 2
-        if layer is None and not far and (steady or not self.layered):
-            layer = self.layer = fresh()            # drawn at once: it costs about what one direct frame does
-            self.layered = True
-            self.next_layer = None
+        world = self.world_layer
+        if world is not None and (world.dpr != dpr or went_back(world)):
+            world = self.world_layer = None
+        if world is None and (far or layer is not None):
+            size = QRectF(0, 0, W, H).adjusted(-20, -20, 20, 20)
+            world = self.world_layer = _OldLayer(
+                QTransform.fromScale(WORLD_LAYER_SCALE, WORLD_LAYER_SCALE),
+                QTransform.fromScale(WORLD_LAYER_SCALE, WORLD_LAYER_SCALE).mapRect(size), dpr, len(self.segs))
+
+        def coarse(exclude) -> _OldLayer | None:
+            """A whole, drawn layer covering the view, not blown up past RUSH_BLOWUP: fills in, a little blurred."""
+            found = [s for s in self.spare + ready + [world]
+                     if s is not None and s is not exclude and s.asked is not None
+                     and fits(s, RUSH_BLOWUP, 1.0, 1 / RUSH_SMALLER)]
+            return min(found, key=nearness) if found else None
+
+        if layer is None and far:
+            layer = world                           # far out the whole map's layer serves (zooming on a flight)
+        elif layer is None and not rushing:
+            if self.next_layer is not None:         # one half drawn: finished now
+                layer, target = self.next_layer
+                self._build(layer, target)
+                self.next_layer = None
+            else:
+                layer = fresh()                     # drawn at once: it costs about what one direct frame does
+            self.layer = layer
             self._grow(layer, firsts)
             return layer, cull
-        if layer is None:                           # zooming fast: far out, the whole map's layer serves
-            if not far:
-                return None, cull
-            if steady and self.next_layer is None:
-                self.next_layer = (fresh(), list(firsts))    # meanwhile the sharp one, in steps
-            if self.next_layer is not None:
-                new, target = self.next_layer
-                if self._grow(new, target, LAYER_BUDGET):
-                    self.next_layer = None
-                    self.layer = layer = new
-                    self.layered = True
-                    self._grow(layer, firsts)
-                    return layer, cull
-            world = self.world_layer
-            if world is None or world.dpr != dpr or any(f < d for f, d in zip(firsts, world.done)):
-                size = QRectF(0, 0, W, H).adjusted(-20, -20, 20, 20)
-                world = self.world_layer = _OldLayer(
-                    QTransform.fromScale(WORLD_LAYER_SCALE, WORLD_LAYER_SCALE),
-                    QTransform.fromScale(WORLD_LAYER_SCALE, WORLD_LAYER_SCALE).mapRect(size), dpr, len(self.segs))
-            self._grow(world, firsts)
-            return world, cull
-        if self.next_layer is None and steady and (
-                not layer.inner.contains(visible) or not 1 / LAYER_ZOOM <= layer.ratio(transform) <= LAYER_ZOOM):
-            self.next_layer = (fresh(), list(firsts))    # the camera nears the edge or zooms: the next one, in steps
-        if self.next_layer is not None:
+        elif layer is None:
+            layer = coarse(None)                    # zooming too fast for a layer: a coarser one, scaled
+            if layer is None:
+                return None, cull                   # ... or none: drawn directly
+            layer.used = self.frame
+        left = runway(layer)
+        zoomed = not 1 / LAYER_ZOOM <= layer.ratio(transform) <= LAYER_ZOOM
+        if self.next_layer is None and not rushing and (layer is world or left < LAYER_RENEW or zoomed):
+            # The camera nears the edge or zooms: the next one, in steps. Only moved: most of it is copied over.
+            moved = (layer is not world and not zoomed and layer.dpr == dpr and layer.source is None
+                     and not layer.coarse)
+            new = _OldLayer.moved(layer, transform.inverted()[0].mapRect(area)) if moved else fresh()
+            self.next_layer = (new, list(firsts))
+        hurry = layer is world or left < LAYER_RUNWAY or not fits(layer, LAYER_ZOOM ** 2)
+        if self.next_layer is not None and (hurry or not self.idle):
             new, target = self.next_layer
-            if self._grow(new, target, LAYER_BUDGET):
+            if self._build(new, target, LAYER_HURRY if hurry else LAYER_BUDGET):
                 self.next_layer = None
+                if layer is self.layer:
+                    self._shelve(layer)
                 self.layer = layer = new
+        elif not self.idle:
+            for grown in [p for p in self.prepared if p.asked is None] + [world]:
+                if grown is not layer:              # drawn and kept up meanwhile: the next flight finds it ready
+                    if not self._grow(grown, firsts, LAYER_BUDGET):
+                        break
+                    grown.used = self.frame
         self._grow(layer, firsts)
+        if not layer.scene_rect.contains(visible):
+            # The camera ran past it before the next one was ready, or zooms out too fast: the rest of the view
+            # comes from a coarser layer, or is drawn directly (far cheaper than a whole layer at once), in strips
+            # that do not overlap.
+            r, c = layer.scene_rect, cull
+            mid_l, mid_r = max(c.left(), r.left()), min(c.right(), r.right())
+            strips = [QRectF(QPointF(c.left(), c.top()), QPointF(r.left(), c.bottom())),
+                      QRectF(QPointF(r.right(), c.top()), QPointF(c.right(), c.bottom())),
+                      QRectF(QPointF(mid_l, c.top()), QPointF(mid_r, r.top())),
+                      QRectF(QPointF(mid_l, r.bottom()), QPointF(mid_r, c.bottom()))]
+            self.gap = [s for s in strips if s.width() > 0 and s.height() > 0]
+            fill = coarse(layer)
+            if fill is not None:
+                self._grow(fill, firsts)
+                if fill.done == layer.done:
+                    self.fallback = fill
+                    fill.used = self.frame
         return layer, cull
 
     def paint(self, painter: QPainter, option, widget=None) -> None:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         firsts, trail, glow = [], [], []     # per segment, (taxi, step, colour, points), (step, colour, points)
         for times, pts, taxi, runs, line_colors in self.segs:
-            n = bisect.bisect_right(times, self.t)
-            if n == 0:
+            if times[0] > self.t:
                 firsts.append(0)
                 continue
+            if times[-1] <= self.t - TRAIL_SECONDS:
+                firsts.append(len(times) - 1)       # all old (most of a long journey's segments)
+                continue
+            n = bisect.bisect_right(times, self.t)
             first = max(0, bisect.bisect_right(times, self.t - TRAIL_SECONDS) - 1)
             firsts.append(first)
             lines = self._trail_lines(times, pts, line_colors, first, n)
@@ -637,6 +894,9 @@ class RouteItem(QGraphicsItem):
                     lambda ln: (min(3, int(ln[0] / GLOW_SECONDS * 4)), ln[1])):
                 glow.append((step, color, line))
         layer, cull = self._old_layer(painter, firsts)
+        self._firsts = firsts
+        if self.on_painted is not None:
+            self.on_painted()
         scale = painter.worldTransform().m11()
         done = layer.done if layer is not None else [0] * len(firsts)
 
@@ -651,6 +911,7 @@ class RouteItem(QGraphicsItem):
         # A dark outline keeps the line readable on bright maps (the Barrens are gold too).
         if layer is not None:
             layer.draw(painter, layer.outline)
+            self._draw_gap(painter, done, lambda k: lambda c: self._old_pen(c, True), scale, True)
         for k, first in enumerate(firsts):
             self._draw_old(painter, k, done[k], first, lambda c: self._old_pen(c, True), cull, scale)
         for taxi, step, color, line in trail:
@@ -659,6 +920,7 @@ class RouteItem(QGraphicsItem):
             painter.drawPolyline(line)
         if layer is not None:
             layer.draw(painter, layer.lines)
+            self._draw_gap(painter, done, lambda k: lambda c: self._old_pen(c, False, self.segs[k][2]), scale, False)
         for k, first in enumerate(firsts):
             taxi = self.segs[k][2]
             self._draw_old(painter, k, done[k], first, lambda c, taxi=taxi: self._old_pen(c, False, taxi), cull, scale)
@@ -1181,9 +1443,14 @@ class PinsItem(QGraphicsItem):
         screen = (transform.mapRect(views[0].mapToScene(views[0].viewport().rect()).boundingRect())
                   if views else QRectF(painter.viewport())).adjusted(-PIN_SPRITE, -PIN_SPRITE, PIN_SPRITE, PIN_SPRITE)
         placed: dict[tuple[int, int], list[QPointF]] = {}    # by cells of PIN_NEAR px: pins already placed
+        # Pins far off screen are left out before fanning out (a long journey has thousands); those near enough
+        # to fan onto the screen or to count for one that does stay in.
+        near = screen.adjusted(-3 * PIN_SPRITE, -3 * PIN_SPRITE, 3 * PIN_SPRITE, 3 * PIN_SPRITE)
         for i in sorted(self.shown):
             pin = self.pins[i]
             p = transform.map(pin.pos)
+            if not near.contains(p):
+                continue
             cx, cy = int(p.x() // PIN_NEAR), int(p.y() // PIN_NEAR)
             same = sum(1 for dx in (-1, 0, 1) for dy in (-1, 0, 1) for q in placed.get((cx + dx, cy + dy), ())
                        if abs(q.x() - p.x()) + abs(q.y() - p.y()) < PIN_NEAR)

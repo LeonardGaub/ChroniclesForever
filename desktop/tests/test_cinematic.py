@@ -660,13 +660,14 @@ def test_cinematic_ambience_and_flights(app, ctx, imported, tmp_path, monkeypatc
 
 def test_old_route_layer_is_never_shown_blown_up(app):
     """Zooming in on and on (the dive after a teleport) never shows the old route's cached layer from far out,
-    enlarged and blurred: it is drawn directly until the camera holds still for a sharp layer."""
+    enlarged and blurred: the shown one serves only up to LAYER_STOPGAP, and a sharp one follows once the camera
+    slows down."""
     from types import SimpleNamespace
 
     from PySide6.QtWidgets import QGraphicsScene, QGraphicsView
 
     from forever_chronicle.domain.route_colors import RouteColors
-    from forever_chronicle.ui.cinematic_fx import LAYER_ZOOM, RouteItem
+    from forever_chronicle.ui.cinematic_fx import LAYER_STOPGAP, RouteItem
 
     pts = [(t, 0.3 + 0.4 * t / 2000, 0.5 + 0.1 * math.sin(t / 50)) for t in range(0, 2000, 2)]
     item = RouteItem([SimpleNamespace(taxi=False, points=pts)], RouteColors("plain", Levels([]), []))
@@ -689,10 +690,10 @@ def test_old_route_layer_is_never_shown_blown_up(app):
         frame(scale)
     assert item.layer is not None, "held still: the old route is on a layer"
     for _ in range(40):
-        scale *= 1.05                       # more than LAYER_STEADY per frame: never steady
+        scale *= 1.05                       # more than LAYER_RUSH per frame: no new layer is begun
         frame(scale)
         layer = item.layer
-        assert layer is None or layer.ratio(view.viewportTransform()) <= LAYER_ZOOM ** 2, \
+        assert layer is None or layer.ratio(view.viewportTransform()) <= LAYER_STOPGAP, \
             f"a layer from scale {layer.scale:.2f} shown at {scale:.2f}"
     for _ in range(2):
         frame(scale)
@@ -765,3 +766,239 @@ def test_old_route_layer_blits_only_what_is_on_screen(app):
     worst = max(abs(qa - qb) for y in range(0, 240, 3) for x in range(0, 400, 3)
                 for qa, qb in zip(QColor(a.pixel(x, y)).getRgb(), QColor(b.pixel(x, y)).getRgb()))
     assert worst <= 2, "the same picture"
+
+
+def _walk_route(segments=6, steps=700, seed=3):
+    """RouteItem of random walks (one a flight path), all older than the trail at the end."""
+    import random
+    from types import SimpleNamespace
+
+    from forever_chronicle.domain.route_colors import RouteColors
+    from forever_chronicle.ui.cinematic_fx import RouteItem
+
+    rnd = random.Random(seed)
+    segs, t = [], 0
+    for s in range(segments):
+        x, y, pts = rnd.uniform(0.35, 0.65), rnd.uniform(0.35, 0.65), []
+        for _ in range(steps):
+            x, y = x + rnd.uniform(-0.002, 0.002), y + rnd.uniform(-0.002, 0.002)
+            pts.append((t, x, y))
+            t += 2
+        t += 500
+        segs.append(SimpleNamespace(taxi=s == 2, points=pts))
+    item = RouteItem(segs, RouteColors("plain", Levels([]), []))
+    item.set_time(t + 10_000, None)
+    return item
+
+
+def _route_view(item, size=(800, 500)):
+    from PySide6.QtWidgets import QGraphicsScene, QGraphicsView
+    scene = QGraphicsScene()
+    scene.addItem(item)
+    view = QGraphicsView(scene)
+    view.setHorizontalScrollBarPolicy(cine.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    view.setVerticalScrollBarPolicy(cine.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    view.setSceneRect(-20000, -20000, 40000, 40000)
+    view.resize(*size)
+    view.show()
+    view.kept_scene = scene                    # the view does not own it
+    return view
+
+
+def _look(view, scale, center):
+    view.resetTransform()
+    view.scale(scale, scale)
+    view.centerOn(center)
+    return view.grab().toImage()
+
+
+def test_old_route_layer_follows_a_moving_camera(app, monkeypatch):
+    """At 10x the camera pans and zooms a little every frame. The old route stays on a layer all along: the next one
+    is drawn in steps (moved ones mostly copied over) while the shown one serves; it is never drawn directly for
+    frames on end, nor a whole layer at once."""
+    from forever_chronicle.ui import cinematic_fx as fx
+
+    item = _walk_route()
+    view = _route_view(item)
+    stepped = set()
+    build = fx.RouteItem._build
+
+    def recording(self, layer, target, budget=None):
+        if budget is not None:
+            stepped.add(id(layer))
+        return build(self, layer, target, budget)
+
+    monkeypatch.setattr(fx.RouteItem, "_build", recording)
+    center, scale = QPointF(500, 340), 20.0
+    _look(view, scale, center)
+    first = item.layer
+    assert first is not None
+    shown = {id(first)}
+    for i in range(90):
+        scale *= 1.01 if i < 45 else 1 / 1.01
+        center = QPointF(center.x() + 800 * 0.02 / scale, center.y() + 500 * 0.01 / scale)
+        _look(view, scale, center)
+        assert item.layer is not None, f"frame {i}: the old route drawn directly"
+        if id(item.layer) not in shown:
+            assert id(item.layer) in stepped, f"frame {i}: a whole layer drawn at once"
+            shown.add(id(item.layer))
+    assert len(shown) > 3, "new layers came along as the camera went on"
+    view.close()
+
+
+def test_moved_layer_is_the_same_as_one_drawn_anew(app):
+    """A layer made from another by copying the shared part and drawing only what reaches out looks exactly like one
+    drawn from scratch, at any device pixel ratio."""
+    from PySide6.QtCore import QRectF, QSizeF
+    from PySide6.QtGui import QTransform
+
+    from forever_chronicle.ui.cinematic_fx import _OldLayer
+
+    item = _walk_route()
+    firsts = [len(s[0]) - 1 for s in item.segs]
+    for dpr in (1.0, 1.25, 2.0):
+        view = QTransform.fromScale(6.0, 6.0) * QTransform.fromTranslate(-2700, -1700)
+        source = _OldLayer(view, QRectF(-200, -100, 1400, 900), dpr, len(item.segs))
+        item._grow(source, firsts)
+        moved = _OldLayer.moved(source, source.scene_rect.translated(17.37, -9.91))
+        assert item._build(moved, firsts) and moved.source is None
+        # Drawn anew, larger: lines crossing a layer's own edge come out a little differently near it (Qt clips them
+        # first, and dashes start over), so the reference reaches past the moved layer on every side.
+        w, h = moved.lines.width() / dpr, moved.lines.height() / dpr
+        fresh = _OldLayer.__new__(_OldLayer)
+        fresh._setup(moved.to_layer * QTransform.fromTranslate(100, 100), QSizeF(w + 200, h + 200), dpr,
+                     len(item.segs))
+        item._grow(fresh, firsts)
+        assert moved.done == fresh.done
+        same = moved.lines.rect().translated(round(100 * dpr), round(100 * dpr))
+        for a, b in ((moved.lines, fresh.lines), (moved.outline, fresh.outline)):
+            assert a == b.copy(same), f"dpr {dpr}: the same pixels"
+        assert any(moved.lines.pixel(x, y) for y in range(0, moved.lines.height(), 9)
+                   for x in range(0, moved.lines.width(), 9)), "something drawn"
+
+
+def test_camera_running_past_the_layer_draws_the_rest_directly(app, monkeypatch):
+    """A jump of the camera past the layer before the next one is ready keeps the layer and draws only the part of
+    the view it does not reach directly, instead of a whole new layer at once; the picture is the same."""
+    from forever_chronicle.ui import cinematic_fx as fx
+
+    monkeypatch.setattr(fx, "LAYER_BUDGET", 0.0)     # the next layer takes a piece per frame: not ready in time
+    monkeypatch.setattr(fx, "LAYER_HURRY", 0.0)
+    item = _walk_route()
+    view = _route_view(item)
+    center, scale = QPointF(500, 340), 20.0
+    _look(view, scale, center)
+    layer = item.layer
+    jump = QPointF(center.x() + 800 * 0.4 / scale, center.y())    # 40% of the view: past the layer's margin
+    picture = _look(view, scale, jump)
+    assert item.layer is layer and item.gap, "the layer serves on, the rest is drawn directly"
+
+    plain = _walk_route()
+    plain._old_layer = lambda painter, firsts: (None, None)       # everything drawn directly
+    reference = _look(_route_view(plain), scale, jump)
+    strips = [view.mapFromScene(s).boundingRect().adjusted(3, 0, 0, 0) & picture.rect() for s in item.gap]
+    seen = [(x, y) for r in strips for y in range(r.top(), r.bottom() + 1) for x in range(r.left(), r.right() + 1)]
+    colours = [reference.pixel(x, y) for x, y in seen]
+    background = max(set(colours), key=colours.count)
+    assert sum(c != background for c in colours) > 50, "the old route reaches into the part the layer does not"
+    assert all(picture.pixel(x, y) == reference.pixel(x, y) for x, y in seen), "drawn there as it would be directly"
+    view.close()
+
+
+def test_route_layers_are_drawn_between_frames(app):
+    """With the window's time between frames (idle), a frame only draws ahead when it must: the next layer is drawn
+    by work() until the deadline, and takes over from there."""
+    import time
+
+    item = _walk_route()
+    item.idle = True
+    painted = []
+    item.on_painted = lambda: painted.append(item.frame)
+    view = _route_view(item)
+    center, scale = QPointF(500, 340), 20.0
+    _look(view, scale, center)
+    assert painted, "the window is told after each paint"
+    first = item.layer
+    _look(view, scale * 1.15, center)       # zoomed past LAYER_ZOOM (a jump: too fast to begin a layer) ...
+    _look(view, scale * 1.15, center)       # ... held: the next one is begun, the shown one still serves
+    assert item.layer is first and item.next_layer is not None
+    new = item.next_layer[0]
+    assert new.asked is None, "not drawn within the frame"
+    item.work(time.perf_counter() - 1)
+    assert item.next_layer is not None, "no time left: nothing drawn"
+    item.work(time.perf_counter() + 5)
+    assert item.next_layer is None and item.layer is new, "drawn between frames, it takes over"
+    assert first in item.spare, "the old one is kept a while"
+    view.close()
+
+
+def test_prepared_layers_fill_in_while_the_camera_rushes_out(app):
+    """A teleport's pull-back zooms out too fast for a layer of its own: the shown layer serves, smaller, and the
+    rest of the view comes from a prepared coarse layer (one pixel per screen pixel), not drawn directly."""
+    import time
+
+    from forever_chronicle.ui import cinematic_fx as fx
+
+    item = _walk_route()
+    item.idle = True
+    view = _route_view(item)
+    center, scale = QPointF(500, 340), 60.0
+    _look(view, scale, center)
+    coarse = 60.0 / 5
+    item.prepare([(coarse, center, True)])
+    assert len(item.prepared) == 1 and item.prepared[0].coarse and item.prepared[0].dpr == 1.0
+    item.work(time.perf_counter() + 5)
+    assert item.prepared[0].asked is not None, "drawn ahead"
+    item.prepare([(coarse, QPointF(center.x() + 1, center.y()), True)])
+    assert item.prepared[0].asked is not None, "asked again (the teleport itself): the one drawn ahead serves"
+    filled = 0
+    while scale > coarse * 1.2:
+        scale /= 1.25                           # faster than LAYER_RUSH
+        _look(view, scale, center)
+        if item.gap:
+            assert item.fallback is not None, f"at {scale:.1f} the rest drawn directly"
+            filled += 1
+        assert item.layer is None or not item.layer.coarse
+    assert filled, "the coarse layer filled in"
+    view.close()
+
+
+def test_flight_views_are_the_same_whatever_the_zoom_when_seen_coming(app):
+    """The coarse views on a trip's way out and in sit on a fixed ladder of scales, so the ones drawn ahead
+    (_look_ahead, at the camera's zoom then) are the ones the trip asks for; the way out's come first."""
+    def views(start_scale):
+        voyage = cine._Voyage(1, QPointF(300, 300), QPointF(500, 330), QPointF(700, 500), start_scale, 1.4, 25.0,
+                              QPointF(300, 300), QPointF(700, 500))
+        return CinematicWindow._flight_views(voyage)
+
+    a, b = views(30.0), views(40.0)
+    ladder = {round(cine.COARSE_BASE * cine.COARSE_STEP ** k, 3) for k in range(1, 8)}
+    for found in (a, b):
+        coarse = [s for s, _, c in found if c]
+        assert coarse and all(round(s, 3) in ladder for s in coarse)
+        assert found[0][2], "the way out's coarse ones first"
+    below = lambda found: {round(s, 3) for s, _, c in found if c and s < 30.0}  # noqa: E731
+    assert below(a) == below(b), "the same rungs below both zooms"
+
+
+def test_camera_is_calmer_at_ten_times(app, ctx, imported, monkeypatch):
+    """From CALM_SPEED on, a city's frame is widened to CALM_FRAME and the zoom holds at ZOOM_OUT_FAST instead of
+    moving in for every moment close by."""
+    from forever_chronicle.domain import maps
+
+    window = _window(ctx)
+    monkeypatch.setattr(maps, "world_rect", lambda zone, infos=None: (0.5, 0.5, 0.5 + 20 / maps.ART_WIDTH,
+                                                                     0.5 + 14 / maps.ART_HEIGHT))
+    window.speed = 4
+    assert window._zone_frame(1458)[0] == pytest.approx(20)
+    window.speed = 10
+    w, h = window._zone_frame(1458)
+    assert w == pytest.approx(cine.CALM_FRAME) and h == pytest.approx(14 * cine.CALM_FRAME / 20)
+
+    monkeypatch.setattr(window, "_moment_close", lambda: True)
+    monkeypatch.setattr(window, "_still_at", lambda t: None)
+    window.camera, window.zoom, window.frame_dt = QPointF(500, 330), 1.0, 0.1
+    for _ in range(100):
+        window._follow(QPointF(500, 330), 0.0, False, False, False)
+    assert window.zoom == pytest.approx(cine.ZOOM_OUT_FAST, abs=0.01), "no breathing in for the moment"
+    window.close()
