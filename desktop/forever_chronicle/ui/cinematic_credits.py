@@ -30,7 +30,7 @@ class CreditsOverlay(_TimedOverlay):
     def __init__(self, parent, title: list[str], sections: list[Section], photos: list[str] = ()):
         super().__init__(parent)
         self.title, self.sections = title, sections
-        self.photos: list[QPixmap] = [p for p in (load_thumbnail(path, QSize(360, 240), fill=True)
+        self.photos: list[QPixmap] = [p for p in (load_thumbnail(path, QSize(800, 500), fill=True)
                                                   for path in list(photos)[:MAX_PHOTOS]) if p is not None]
         self.cards: dict[int, QPixmap] = {}     # the polaroids drawn once at the size of the window (photo index)
         self.card_width = 0.0
@@ -125,10 +125,10 @@ class CreditsOverlay(_TimedOverlay):
         if not self.photos:
             return
         w = self.width()
-        pw = clamp(w * 0.15, 120, 300)
+        pw = clamp(w * 0.24, 180, 560)
         step = max(pw * 0.9, total / len(self.photos))
         for i, pixmap in enumerate(self.photos):
-            x = w * (0.14 if i % 2 == 0 else 0.86)
+            x = w * (0.16 if i % 2 == 0 else 0.84)
             y = area.bottom() + i * step + pw * 0.4 - offset * PARALLAX
             if y < area.top() - pw or y > area.bottom() + pw:
                 continue
