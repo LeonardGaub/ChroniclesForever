@@ -20,6 +20,9 @@ then turn "Unreleased" into the uploaded version and date.
   The map comes with the app (about 65 MB more to download).
 - Cinema runs much faster on large (4K) screens, also late in a long journey: the old route, the side
   screenshots and the map now cost a fraction of what they did.
+- Cinema draws the map with the graphics card: the replay can run at up to 60 frames a second instead of 30, the
+  whole route included. If it runs worse on your PC (an old graphics card, or WoW running in front at the same
+  time), switch it off in the settings ("Mit der Grafikkarte zeichnen"); the video export is unchanged.
 
 ## 0.17.0 – 2026-11-13
 

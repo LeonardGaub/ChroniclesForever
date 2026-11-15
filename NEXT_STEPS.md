@@ -110,6 +110,18 @@ were written at the time (older entries may describe things that changed later).
    Tested with unit tests and rendered frames; not yet watched by the user in the app. Values to tune after
    watching: `SIDE_GAP`, `SIDE_KEEP_INSIDE` (ui/cinematic.py) and `SIDE_WIDTH`, `SIDE_STACK`, `SIDE_LIFE`,
    `SIDE_STEP_*` (ui/cinematic_fx.py). The 3D branch (`investigate/3d-map-viewer`) picks it up when merged.
+12. Cinematic on the graphics card (2026-11-15, `ui/cinematic_gl.py`, option "cine_gpu", on by default; FC_GL=0
+   turns it off too): the window's map view is a QOpenGLWidget; map pictures are textures with mipmaps, the
+   whole route is one instanced buffer drawn each frame (no layers), daylight and the spirit grey are GPU passes,
+   the camera is an item (`CinemaView.set_camera`: changing the view's own transform made Qt redraw every widget
+   over the window), the overlays over the map are children of an off-screen stage drawn into the GL picture
+   (`CinemaView.overlay_stage`: any widget changing over a GL view cost a near full-window redraw), the tick is
+   16 ms. The controls stay real widgets. Pictures match the processor's drawing (compared at the same moments).
+   Measured full screen at 4K, 10x, WoW open in the background (GPU still ~99% busy from WoW): 60% of the
+   journey 11.6 -> 28.9 fps, 95% 15.7 -> 32.1 fps; frames over 50 ms 69 -> 39 and 99 -> 30 per 12 s. Python's
+   share of a frame is ~8 ms; the rest is waiting on the GPU / vsync (frames land every second vblank). Not yet
+   measured with WoW closed. Ideas left: tick from `frameSwapped` instead of a timer, MSAA 8 -> 4, fewer route
+   instances far out (LOD).
 
 ## Confirmed client facts
 - Install: `C:\Program Files (x86)\World of Warcraft\_forever_\` (`Wow.exe`, flavor `wowf`, client 1.60.1). The beta

@@ -62,7 +62,8 @@ class ImageLoader(QObject):
         return len(self._callbacks)
 
     def request(self, path: str, callback: Callable[[QImage | None], None], size: QSize | None = None,
-                fill: bool = False) -> None:
+                fill: bool = False, convert: QImage.Format | None = None) -> None:
+        """convert: the picture is handed over in this format (converted in the worker too)."""
         self._ticket += 1
         ticket, generation = self._ticket, self._generation
         self._callbacks[ticket] = callback
@@ -70,6 +71,8 @@ class ImageLoader(QObject):
         def work() -> None:
             try:
                 image = decode(path, size, fill)
+                if image is not None and convert is not None and image.format() != convert:
+                    image = image.convertToFormat(convert)
             except Exception:  # a broken file must not lose the callback slot
                 image = None
             try:

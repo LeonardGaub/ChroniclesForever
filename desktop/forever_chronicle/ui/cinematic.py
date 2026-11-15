@@ -95,7 +95,7 @@ from ..domain.route_colors import RouteColors, zone_colors
 from ..i18n import format_datetime, format_duration, tr
 from ..wow import game_sounds, zone_music
 from ..wow.map_art import find_art
-from . import icons, motion, theme, world_art
+from . import cinematic_gl, icons, motion, theme, world_art
 from .world_art import WorldArt
 from .cinematic_credits import CreditsOverlay
 from .cinematic_hud import XpBar
@@ -107,7 +107,8 @@ from .image_loader import ImageLoader
 from .screenshots import file_exists, load_thumbnail
 
 W, H = maps.ART_WIDTH, maps.ART_HEIGHT
-TICK_MS = 33
+TICK_MS = 33              # drawn by the processor (the video export, without OpenGL) ...
+GPU_TICK_MS = 16          # ... and by the graphics card (ui/cinematic_gl.py): the screen's 60 frames a second
 IDLE_MARGIN = 0.004        # seconds before the next tick that the route stops drawing ahead
 PREPARE_AHEAD = 1.5        # real seconds before a teleport that its flight's route layers are drawn ahead
 COARSE_STEP = 3.5          # ... with a coarse one each this factor of zoom on the way (under cinematic_fx.RUSH_BLOWUP)
@@ -570,7 +571,10 @@ class CinematicWindow(QWidget):
         self.wind_left = 0.0                # the wind blows at least this much longer
         self.wind_on = False
 
-        self.view = CinemaView(self)
+        # The window's map is drawn by the graphics card where it can be (the video export draws it as before).
+        self.view = CinemaView(self, gpu=not exporting and ctx.config.flag("cine_gpu") and cinematic_gl.available())
+        self.tick_ms = GPU_TICK_MS if self.view.gpu else TICK_MS
+        stage = self.overlays = self.view.overlay_stage(self)   # the overlays' parent (the window, or drawn in)
         self.view.setScene(QGraphicsScene(self.view))
         self.view.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         self.view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -586,25 +590,25 @@ class CinematicWindow(QWidget):
         self.companion_marks = self._companion_marks(repo, character_id)
 
         # The last picture of the old map, fading out over the new one (crossfade).
-        self.snapshot = QLabel(self)
+        self.snapshot = QLabel(stage)
         self.snapshot.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.snapshot_effect = _faded(self.snapshot)
         self.snapshot_age = CROSS_SECONDS
         self.snapshot.hide()
         self.voyage: _Voyage | None = None
         self.sky_trip: _SkyTrip | None = None
-        self.clouds = CloudCover(self)
+        self.clouds = CloudCover(stage)
 
         # Black cover for map changes (fades out), then the vignette and letterbox bars.
-        self.cover = QWidget(self)
+        self.cover = QWidget(stage)
         self.cover.setStyleSheet("background: black;")
         self.cover_effect = _faded(self.cover)
         self.cover_age = FADE_SECONDS * 2
-        self.frame = CinemaFrame(self)
+        self.frame = CinemaFrame(stage)
         # Screenshots: the big kinds large in the middle while the replay pauses, the others in the columns at the
         # sides while it goes on.
         self.big = big_kinds(ctx.config.extra)
-        self.side = SideShots(self)
+        self.side = SideShots(stage)
         self.side_queue: list[Cue] = []     # pictures waiting to land (a burst lands SIDE_GAP apart)
         self.side_gap = SIDE_GAP            # real seconds since the last one landed
         self.keep = [KEEP_INSIDE, KEEP_INSIDE]   # how far the marker may stray left / right of the middle
@@ -612,20 +616,20 @@ class CinematicWindow(QWidget):
 
         # In the top bar: the character on the left, zone and moment on the right; the experience bar below.
         fonts = ", ".join(f'"{f}"' for f in theme.HEADING_FONTS)
-        self.caption = QLabel(self)
+        self.caption = QLabel(stage)
         self.caption.setStyleSheet(f"background: transparent; font-family: {fonts}; font-size: 16pt;")
-        self.place = QLabel(self)
+        self.place = QLabel(stage)
         self.place.setStyleSheet(f"background: transparent; font-family: {fonts}; font-size: 14pt;")
         self.place.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         for label in (self.caption, self.place):
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.xp_bar = XpBar(self)
+        self.xp_bar = XpBar(stage)
         self.caption_effects = [_faded(self.caption), _faded(self.place), _faded(self.xp_bar)]
 
         self.toasts: list[AchievementToast] = []
-        self.title = TitleCard(self)
+        self.title = TitleCard(stage)
         # Under the top bar: "fast-forward" while a standstill runs faster, or the standstill just skipped.
-        self.still_label = QLabel(self)
+        self.still_label = QLabel(stage)
         self.still_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.still_label.setStyleSheet(
             f"background: rgba(0,0,0,150); color: {theme.MUTED}; border: 1px solid rgba(201,162,74,90);"
@@ -633,17 +637,18 @@ class CinematicWindow(QWidget):
         self.still_effect = _faded(self.still_label)
         self.still_note = 0.0               # seconds left showing a skipped standstill
         self.still_label.hide()
-        self.photo = PhotoOverlay(self, PHOTO_SECONDS)
+        self.photo = PhotoOverlay(stage, PHOTO_SECONDS)
         self.photo_on = False
         self.pending_photo: Cue | None = None
         self._build_controls()
+        self.view.stage_effects()                   # (drawn into the map by the graphics card: see CinemaView)
 
         self.ramp = RAMP_SECONDS
         self.tick_at: float | None = None   # time.perf_counter() of the last tick (the route draws ahead till the next)
         self.idle_pending = False
         self.clock = QElapsedTimer()
         self.timer = QTimer(self)
-        self.timer.setInterval(TICK_MS)
+        self.timer.setInterval(self.tick_ms)
         self.timer.setTimerType(Qt.TimerType.PreciseTimer)   # a coarse timer ticks every 31 or 47 ms on Windows
         self.timer.timeout.connect(self._tick)
         # Mouse movement anywhere shows the controls.
@@ -717,6 +722,7 @@ class CinematicWindow(QWidget):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        self.view.show_stage()
         self._layout()
         self._apply_zoom()
         if not self.timer.isActive() and not self.clock.isValid():
@@ -742,6 +748,8 @@ class CinematicWindow(QWidget):
 
     def _layout(self) -> None:
         r = self.rect()
+        if self.overlays is not self:
+            self.overlays.resize(r.size())
         for widget in (self.view, self.snapshot, self.clouds, self.cover, self.frame, self.side, self.title,
                        self.photo):
             widget.setGeometry(r)
@@ -779,7 +787,9 @@ class CinematicWindow(QWidget):
             effect.setOpacity(self.frame.progress ** 2)
         # The map is not drawn under the letterbox bars (a quarter of the window, opaque black over it).
         bar = self.frame.bar()
-        if bar > 0:
+        if self.view.gpu:
+            pass                                    # (drawn by the graphics card: the bars are drawn into it)
+        elif bar > 0:
             self.view.setMask(QRegion(0, bar, r.width(), max(1, r.height() - 2 * bar)))
         else:
             self.view.clearMask()
@@ -958,7 +968,7 @@ class CinematicWindow(QWidget):
 
     def _tick(self) -> None:
         self.tick_at = time.perf_counter()
-        dt = min(0.1, self.clock.restart() / 1000) if self.clock.isValid() else TICK_MS / 1000
+        dt = min(0.1, self.clock.restart() / 1000) if self.clock.isValid() else self.tick_ms / 1000
         self.advance(dt)
 
     def _route_painted(self) -> None:
@@ -970,12 +980,14 @@ class CinematicWindow(QWidget):
     def _route_work(self) -> None:
         self.idle_pending = False
         if self.route_item is not None and self.tick_at is not None:
-            self.route_item.work(self.tick_at + TICK_MS / 1000 - IDLE_MARGIN)
+            self.route_item.work(self.tick_at + self.tick_ms / 1000 - IDLE_MARGIN)
 
     def advance(self, dt: float) -> None:
         """One step of real time dt (seconds): animations and overlays, then the replay unless a picture is
         shown or the replay holds (at a death)."""
         self.frame_dt = dt
+        if self.view.gpu:
+            self.view.viewport().update()           # the overlays are drawn into the map's picture
         self._age_overlays(dt)
         self._update_grey(dt)
         self._update_light(dt)
@@ -1562,14 +1574,14 @@ class CinematicWindow(QWidget):
         """Shows a map of its own, for a place the seamless world map does not show (fade: in from black)."""
         scene = self._reset_scene()
         self.view_map = view
-        scene.setSceneRect(QRectF(0, 0, W, H))
+        self.view.set_world_rect(QRectF(0, 0, W, H))
         pixmap = self._pixmap(view)
         if pixmap is not None:
             # Smooth: a pixmap item draws nearest-neighbour by default (the view's render hint does not reach
             # it), which looked pixelated at the replay's zoom.
-            scene.addPixmap(pixmap).setTransformationMode(Qt.TransformationMode.SmoothTransformation)
+            self.view.place(scene.addPixmap(pixmap)).setTransformationMode(Qt.TransformationMode.SmoothTransformation)
         else:
-            scene.addRect(QRectF(0, 0, W, H), QPen(QColor(theme.BORDER)), QBrush(QColor(theme.PANEL)))
+            self.view.place(scene.addRect(QRectF(0, 0, W, H), QPen(QColor(theme.BORDER)), QBrush(QColor(theme.PANEL))))
         self._fill_scene(view, fade)
 
     def _reset_scene(self) -> QGraphicsScene:
@@ -1578,22 +1590,27 @@ class CinematicWindow(QWidget):
         for item in [self.marker] + [mark[2] for mark in self.companion_marks]:
             if item.scene() is scene:
                 scene.removeItem(item)
+        if self.route_item is not None and self.route_item.gpu is not None:
+            self.route_item.gpu.forget()            # (its buffers on the graphics card)
         scene.clear()
+        self.view.scene_cleared()
         return scene
 
     def _fill_scene(self, view: int, fade: bool) -> None:
         """The route, pins, marker and light on the new map art; the camera starts over (fade: in from black)."""
         scene = self.view.scene()
         self.route_item = RouteItem(self.route.segments(view, self.start, self.end), self.colors, self.ghost_spans)
-        if not self.exporting:                  # the video export has no time between frames: it draws within them
+        if self.view.gpu:
+            self.route_item.use_gpu()           # all of it each frame on the graphics card, no layers
+        elif not self.exporting:                # the video export has no time between frames: it draws within them
             self.route_item.idle = True
             self.route_item.on_painted = self._route_painted
-        scene.addItem(self.route_item)
+        self.view.add(self.route_item)
         self.pins = PinsItem(self._pins_for(view))
-        scene.addItem(self.pins)
-        scene.addItem(self.marker)
+        self.view.add(self.pins)
+        self.view.add(self.marker)
         for _, _, item in self.companion_marks:
-            scene.addItem(item)
+            self.view.add(item)
         self._add_sky(scene)
         self.camera = None
         self.last_head = None
@@ -1609,8 +1626,8 @@ class CinematicWindow(QWidget):
         self.view_map = maps.WORLD
         self.zone_now = None
         self.frame_size = None
-        scene.setSceneRect(QRectF(-W, -H, 3 * W, 3 * H))       # room to centre anywhere
-        self.world = WorldArt(scene, background=not self.exporting)
+        self.view.set_world_rect(QRectF(-W, -H, 3 * W, 3 * H))   # room to centre anywhere
+        self.world = WorldArt(scene, background=not self.exporting, gpu=self.view.gpu, root=self.view.root())
         cities = {r.map_id for r in self.route.zone_runs(self.start, self.end) if r.map_id in maps.CITIES}
         for city in sorted(cities):
             rect = maps.world_rect(city, self.route.map_infos)
@@ -1631,7 +1648,7 @@ class CinematicWindow(QWidget):
         pen.setCosmetic(True)
         pen.setStyle(style)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        line = self.view.scene().addPath(QPainterPath(), pen)
+        line = self.view.place(self.view.scene().addPath(QPainterPath(), pen))
         line.setZValue(3)
         return line
 
@@ -1877,7 +1894,7 @@ class CinematicWindow(QWidget):
 
     def _add_sky(self, scene: QGraphicsScene) -> None:
         self.sky = SkyItem()
-        scene.addItem(self.sky)
+        self.view.add(self.sky)
         self.sky.set_light(self.light or (1.0, 1.0, 1.0))
 
     def _update_light(self, dt: float, now: bool = False) -> None:
@@ -1920,7 +1937,7 @@ class CinematicWindow(QWidget):
         if self.title.isVisible():                  # a last level-up or death title makes way
             self.title.life = min(self.title.life, self.title.age + FADE_SECONDS)
         step = max(1, len(shots) // 12 + (1 if len(shots) % 12 else 0))
-        self.credits = CreditsOverlay(self, title, sections, shots[::step])
+        self.credits = CreditsOverlay(self.overlays, title, sections, shots[::step])
         self.credits.setGeometry(self.rect())
         self.credits.start(self.picture_area())
         self.controls.raise_()
@@ -1969,7 +1986,7 @@ class CinematicWindow(QWidget):
         start = self._scale()
         whole = self._map_fit()                     # never past the map's edges
         end = min(start, max(whole, min(area.width() / (bw * OUTRO_MARGIN), area.height() / (bh * OUTRO_MARGIN))))
-        here = self.view.mapToScene(self.view.viewport().rect().center())
+        here = self.view.to_world(QPointF(self.view.viewport().rect().center()))
         center = QPointF((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2)
         if self.view_map == maps.WORLD:             # the view stays on the world map
             center = self._clamp_to_map(center, end, area)
@@ -1998,7 +2015,7 @@ class CinematicWindow(QWidget):
     # -- zone changes ----------------------------------------------------------------------
 
     def _take_snapshot(self) -> None:
-        self.snapshot.setPixmap(self.view.viewport().grab())
+        self.snapshot.setPixmap(self.view.picture())
         self.snapshot.setGeometry(self.view.geometry())
         self.snapshot_age = 0.0
         self.snapshot_effect.setOpacity(1.0)
@@ -2108,10 +2125,7 @@ class CinematicWindow(QWidget):
 
     def _set_view(self, scale: float, center: QPointF | None) -> None:
         """Shows the map at scale (screen pixels per map pixel) around center (None: where it is)."""
-        self.view.resetTransform()
-        self.view.scale(scale, scale)
-        if center is not None:
-            self.view.centerOn(center)
+        self.view.set_camera(scale, center)
         self._update_world(scale)
 
     def _update_world(self, scale: float) -> None:
@@ -2121,7 +2135,7 @@ class CinematicWindow(QWidget):
             zone, voyage = self.zone_now, self.voyage
             if voyage is not None and voyage.age >= voyage.out + voyage.across:
                 zone = voyage.to_view
-            self.world.update(self.view.mapToScene(self.view.viewport().rect()).boundingRect(), scale,
+            self.world.update(self.view.visible_world(), scale,
                               zone, 0.0 if self.world_cut else self.frame_dt)
         self.world_cut = False
 
@@ -2177,7 +2191,7 @@ class CinematicWindow(QWidget):
                                                                                                 "event"))
         if cue.has_screenshot:
             return                          # its picture follows, under a banner that says the same
-        toast = AchievementToast(self, cue, TOAST_SECONDS)
+        toast = AchievementToast(self.overlays, cue, TOAST_SECONDS)
         self.toasts.append(toast)
         while len(self.toasts) > MAX_TOASTS:
             self._drop_toast(self.toasts.pop(0))
@@ -2289,11 +2303,11 @@ class CinematicWindow(QWidget):
         spot = self.route.glide(t)
         xy = self.route.project(*spot, self.view_map) if spot and self.view_map is not None else None
         if xy is not None:
-            point = QPointF(self.view.mapFromScene(QPointF(xy[0] * W, xy[1] * H)))
+            point = self.view.from_world(QPointF(xy[0] * W, xy[1] * H))
             if area.contains(point):
                 return point
         if self.marker.isVisible():
-            point = QPointF(self.view.mapFromScene(self.marker.pos()))
+            point = self.view.from_world(self.marker.pos())
             if area.contains(point):
                 return point
         return area.center()

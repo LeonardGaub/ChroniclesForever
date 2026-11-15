@@ -151,7 +151,7 @@ class SettingsPage(Page):
             self.big_boxes[kind] = box
         big.setColumnStretch(4, 1)
         cl.addLayout(big)
-        for key in ("cine_daylight", "cine_credits", "cine_ambience"):
+        for key in ("cine_daylight", "cine_credits", "cine_ambience", "cine_gpu"):
             cl.addWidget(self._option(key), 0, Qt.AlignmentFlag.AlignLeft)
         root.addWidget(self.cine_box)
 

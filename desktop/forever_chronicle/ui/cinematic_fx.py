@@ -16,7 +16,8 @@ On the map (scene items):
   rises away).
 - SkyItem: the time of day over the map (domain/daylight.py), multiplied onto the map art.
 - CinemaView: the view showing the map; while the player is dead it drains the colour like the game's spirit
-  world (grey with a cold blue light).
+  world (grey with a cold blue light). In the window it is drawn by the graphics card where it can be
+  (ui/cinematic_gl.py, option "cine_gpu"); the video export draws on the processor.
 
 Over the window (widgets, all transparent for the mouse):
 - CinemaFrame: a vignette and letterbox bars that slide in when the replay starts.
@@ -45,13 +46,14 @@ from dataclasses import dataclass, field
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QImage, QLinearGradient, QPainter, QPainterPath,
                            QPen, QPixmap, QPolygonF, QRadialGradient, QRegion, QTransform)
-from PySide6.QtWidgets import QGraphicsColorizeEffect, QGraphicsItem, QGraphicsView, QWidget
+from PySide6.QtWidgets import (QGraphicsColorizeEffect, QGraphicsItem, QGraphicsOpacityEffect, QGraphicsScene,
+                               QGraphicsView, QWidget)
 
 from ..domain import maps
 from ..domain.cinematic import Cue
 from ..domain.route_colors import TAXI, RouteColors, hex_color
 from ..i18n import format_datetime
-from . import icons, theme
+from . import cinematic_gl, icons, theme
 
 W, H = maps.ART_WIDTH, maps.ART_HEIGHT
 FADE_SECONDS = 0.45
@@ -584,7 +586,10 @@ class RouteItem(QGraphicsItem):
     Layers for views coming soon (a teleport's or voyage's pull-back and destination, prepare) are drawn ahead. While
     the camera zooms too fast for a layer of its own, the shown one serves much smaller and covering only part of
     the view, and the rest comes from a coarser layer blown up a little (a prepared one, a kept one, the whole map's);
-    only without any is it drawn directly. Zoomed out, points closer than about a pixel are left out (_points)."""
+    only without any is it drawn directly. Zoomed out, points closer than about a pixel are left out (_points).
+
+    In the window's OpenGL view (use_gpu) none of this: the graphics card draws all of it each frame from one buffer
+    (cinematic_gl.RouteGL), in the same style."""
 
     def __init__(self, segments, colors: RouteColors, ghost_spans=()):
         super().__init__()
@@ -632,6 +637,27 @@ class RouteItem(QGraphicsItem):
         self.frame = 0
         self._pens: dict = {}
         self._lod: dict[tuple[int, int, int], list[QPointF]] = {}   # simplified pieces, see _points
+        self.gpu: cinematic_gl.RouteGL | None = None   # drawn by the graphics card instead (use_gpu)
+        self._starts: list[float] = []
+
+    def use_gpu(self) -> None:
+        """Drawn by the graphics card (an OpenGL view): all of it each frame, no layers (ui/cinematic_gl.py)."""
+        self.gpu = cinematic_gl.RouteGL(self.segs, self.pieces, GHOST_COLOR, OUTLINE, TRAIL_SECONDS, GLOW_SECONDS)
+        self._starts = [seg[0][0] if seg[0] else math.inf for seg in self.segs]
+        self.idle, self.on_painted = False, None
+
+    def _paint_gpu(self, painter: QPainter) -> None:
+        heads = []
+        if self.head is not None:
+            j = bisect.bisect_right(self._starts, self.t)
+            for k in range(max(0, j - 3), j):
+                times, pts = self.segs[k][0], self.segs[k][1]
+                n = bisect.bisect_right(times, self.t)
+                if 0 < n < len(pts):
+                    line = self.gpu.head(k, n, pts[n - 1], self.head, self.t)
+                    if line is not None:
+                        heads.append(line)
+        self.gpu.draw(painter, self.t, heads, self.phase)
 
     @staticmethod
     def _runs(line_colors) -> list[tuple[int, int, QColor]]:
@@ -853,7 +879,7 @@ class RouteItem(QGraphicsItem):
         little, and so are drawn at one pixel per screen pixel whatever the screen's density), drawn ahead in the
         time between frames. While the camera zooms there too fast for a layer of its own, they serve, scaled."""
         view = self._view()
-        if view is None:
+        if view is None or self.gpu is not None:
             return
         viewport = QRectF(view.viewport().rect())
         mx, my = viewport.width() * LAYER_MARGIN, viewport.height() * LAYER_MARGIN
@@ -882,7 +908,7 @@ class RouteItem(QGraphicsItem):
         """Draws ahead until deadline (time.perf_counter()), between frames: the next layer, layers prepared for
         coming views, the whole map's layer. A frame then only draws what it must (LAYER_RUNWAY)."""
         firsts = self._firsts
-        if firsts is None:
+        if firsts is None or self.gpu is not None:
             return
         for layer in self.prepared:                 # first: a teleport is coming (or under way)
             if layer.asked is not None:
@@ -915,6 +941,8 @@ class RouteItem(QGraphicsItem):
         self._drop_next()
         self.layer = self.world_layer = self.fallback = None
         self.spare, self.prepared = [], []
+        if self.gpu is not None:
+            self.gpu.forget()
         release_pictures()
 
     def _drop_next(self) -> None:
@@ -1128,6 +1156,9 @@ class RouteItem(QGraphicsItem):
         return layer, cull
 
     def paint(self, painter: QPainter, option, widget=None) -> None:
+        if self.gpu is not None and cinematic_gl.on_gpu(painter):
+            self._paint_gpu(painter)
+            return
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         firsts, trail, glow = [], [], []     # per segment, (taxi, step, colour, points), (step, colour, points)
         for times, pts, taxi, runs, line_colors in self.segs:
@@ -1635,9 +1666,7 @@ class Burst:
     shift: float = 0.0            # screen pixels to the side (quest pops coming together)
 
 
-@dataclass
-class _Shown:
-    age: float = PIN_POP
+PIN_CELL = 16              # world units: pins are looked up near the view in a grid of this size
 
 
 class PinsItem(QGraphicsItem):
@@ -1649,7 +1678,14 @@ class PinsItem(QGraphicsItem):
         self.setZValue(5)
         self.pins = sorted(pins, key=lambda p: p.time)
         self.times = [p.time for p in self.pins]
-        self.shown: dict[int, _Shown] = {}
+        # The pins shown are the first `shown` ones (those that have happened); each pops up from its birth (the
+        # clock, real seconds). A long journey has thousands: a frame looks at those near the view only (grid).
+        self.shown = 0
+        self.clock = 0.0
+        self.born: list[float] = []
+        self.grid: dict[tuple[int, int], list[int]] = {}
+        for i, pin in enumerate(self.pins):
+            self.grid.setdefault((math.floor(pin.pos.x() / PIN_CELL), math.floor(pin.pos.y() / PIN_CELL)), []).append(i)
         self.bursts: list[Burst] = []
         self._sprites: dict[tuple[int, float, bool], QPixmap] = {}
 
@@ -1658,11 +1694,11 @@ class PinsItem(QGraphicsItem):
 
     def set_time(self, t: float, animate: bool = True) -> None:
         n = bisect.bisect_right(self.times, t)
-        for i in [i for i in self.shown if i >= n]:
-            del self.shown[i]
-        for i in range(n):
-            if i not in self.shown:
-                self.shown[i] = _Shown(0.0 if animate else PIN_POP)
+        if n < self.shown:
+            del self.born[n:]
+        elif n > self.shown:
+            self.born.extend([self.clock if animate else self.clock - PIN_POP] * (n - self.shown))
+        self.shown = n
 
     def burst(self, pos: QPointF, color: QColor, kind: str) -> None:
         self.bursts.append(Burst(QPointF(pos), QColor(color), kind if kind in BURST_LIFE else "event"))
@@ -1680,8 +1716,7 @@ class PinsItem(QGraphicsItem):
         self.bursts.clear()
 
     def tick(self, dt: float) -> None:
-        for shown in self.shown.values():
-            shown.age += dt
+        self.clock += dt
         for b in self.bursts:
             b.age += dt
         self.bursts = [b for b in self.bursts if b.age < BURST_LIFE[b.kind]]
@@ -1695,13 +1730,15 @@ class PinsItem(QGraphicsItem):
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         dpr = painter.device().devicePixelRatioF()
         views = self.scene().views() if self.scene() is not None else []
-        screen = (transform.mapRect(views[0].mapToScene(views[0].viewport().rect()).boundingRect())
-                  if views else QRectF(painter.viewport())).adjusted(-PIN_SPRITE, -PIN_SPRITE, PIN_SPRITE, PIN_SPRITE)
+        visible = (views[0].visible_world() if hasattr(views[0], "visible_world")
+                   else views[0].mapToScene(views[0].viewport().rect()).boundingRect()) if views else None
+        screen = (transform.mapRect(visible) if visible is not None
+                  else QRectF(painter.viewport())).adjusted(-PIN_SPRITE, -PIN_SPRITE, PIN_SPRITE, PIN_SPRITE)
         placed: dict[tuple[int, int], list[QPointF]] = {}    # by cells of PIN_NEAR px: pins already placed
         # Pins far off screen are left out before fanning out (a long journey has thousands); those near enough
         # to fan onto the screen or to count for one that does stay in.
         near = screen.adjusted(-3 * PIN_SPRITE, -3 * PIN_SPRITE, 3 * PIN_SPRITE, 3 * PIN_SPRITE)
-        for i in sorted(self.shown):
+        for i in self._near(transform, near):
             pin = self.pins[i]
             p = transform.map(pin.pos)
             if not near.contains(p):
@@ -1714,7 +1751,7 @@ class PinsItem(QGraphicsItem):
                 a = math.radians(same * 55 - 90)
                 ring = 18 + 6 * (same // 6)
                 p = QPointF(p.x() + math.cos(a) * ring, p.y() + math.sin(a) * ring)
-            scale = ease_out_back(self.shown[i].age / PIN_POP)
+            scale = ease_out_back((self.clock - self.born[i]) / PIN_POP)
             if scale <= 0.01 or not screen.contains(p):
                 continue
             painter.save()
@@ -1727,6 +1764,19 @@ class PinsItem(QGraphicsItem):
         for b in self.bursts:
             self._burst(painter, transform.map(b.pos), b)
         painter.restore()
+
+    def _near(self, transform: QTransform, near: QRectF) -> list[int]:
+        """The shown pins whose cells reach into near (screen), in order."""
+        inverse, ok = transform.inverted()
+        area = inverse.mapRect(near) if ok else QRectF()
+        x0, x1 = math.floor(area.left() / PIN_CELL), math.floor(area.right() / PIN_CELL)
+        y0, y1 = math.floor(area.top() / PIN_CELL), math.floor(area.bottom() / PIN_CELL)
+        if not ok or (x1 - x0 + 1) * (y1 - y0 + 1) > len(self.grid):
+            return list(range(self.shown))
+        found = [i for x in range(x0, x1 + 1) for y in range(y0, y1 + 1) for i in self.grid.get((x, y), ())
+                 if i < self.shown]
+        found.sort()
+        return found
 
     @staticmethod
     def _ratio(dpr: float) -> float:
@@ -1917,20 +1967,64 @@ class SkyItem(QGraphicsItem):
             self.update()
 
     def paint(self, painter: QPainter, option, widget=None) -> None:
+        if cinematic_gl.on_gpu(painter):
+            cinematic_gl.multiply(painter, self.color)
+            return
         painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Multiply)
         painter.fillRect(option.exposedRect, self.color)
 
 
 # -- view ---------------------------------------------------------------------------------------------------
 
+class _Camera(QGraphicsItem):
+    """The camera of an OpenGL map view (CinemaView): every item on the map hangs under it, and its transform is
+    the view's."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemHasNoContents)
+
+    def boundingRect(self) -> QRectF:
+        return QRectF()
+
+    def paint(self, painter, option, widget=None) -> None:
+        pass
+
+
 class CinemaView(QGraphicsView):
     """The map view. grey (0..1) drains the colour from everything on it in a cold blue light, like the game's
     spirit world while the player is dead (a colorize effect: grey tones tinted with SPIRIT_TINT; only switched
-    on while needed, since it draws the view once more)."""
+    on while needed, since it draws the view once more).
 
-    def __init__(self, parent=None):
+    gpu: drawn by the graphics card (ui/cinematic_gl.py): an OpenGL viewport, redrawn whole each frame; the grey is
+    a pass over the finished picture there (a graphics effect cannot take an OpenGL viewport). The camera is then an
+    item (_Camera) all the map's items hang under, and the view itself never scales or scrolls: any change of the
+    view's own transform made Qt repaint every widget over the window (the vignette, the bars: a 4K window's worth
+    of drawing and uploading each frame), while moving items does not (2026-11-15).
+
+    The cinematic places items with add() and place(), sets the camera with set_camera(), and converts with
+    to_world(), from_world() and visible_world(): each does the same with the view's own transform otherwise.
+
+    The window's overlays over the map (vignette and bars, captions, alerts, titles, side pictures, clouds, credits)
+    are, with gpu, children of an off-screen widget (stage) drawn into the map's picture at the end of each frame:
+    any widget changing over an OpenGL view made Qt draw and compose nearly the whole window again (the caption
+    and the experience bar change every frame; 60 -> 3 frames a second in a bare test, 2026-11-15). Only the
+    controls stay over the view as widgets."""
+
+    def __init__(self, parent=None, gpu: bool = False):
         super().__init__(parent)
         self.grey = 0.0
+        self.gpu = gpu
+        self.spirit = None
+        self._root: _Camera | None = None
+        self.stage: QWidget | None = None
+        self.world_rect = QRectF()
+        self.camera_center = QPointF()
+        self.camera_scale = 1.0
+        if gpu:
+            self.setViewport(cinematic_gl.viewport(self))
+            self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
+            return
         self.spirit = QGraphicsColorizeEffect(self)
         self.spirit.setColor(SPIRIT_TINT)
         self.spirit.setStrength(0.0)
@@ -1941,8 +2035,155 @@ class CinemaView(QGraphicsView):
         grey = clamp(grey)
         if abs(grey - self.grey) > 1e-4:
             self.grey = grey
+            if self.spirit is None:
+                self.viewport().update()
+                return
             self.spirit.setStrength(grey)
             self.spirit.setEnabled(grey > 0.001)
+
+    def drawBackground(self, painter: QPainter, rect: QRectF) -> None:
+        if self.gpu and cinematic_gl.on_gpu(painter):
+            cinematic_gl.new_frame(painter)
+        super().drawBackground(painter, rect)
+
+    def drawForeground(self, painter: QPainter, rect: QRectF) -> None:
+        if not (self.gpu and cinematic_gl.on_gpu(painter)):
+            return
+        if self.grey > 0.001:
+            cinematic_gl.grey(painter, self.viewport().defaultFramebufferObject(), SPIRIT_TINT, self.grey)
+        if self.stage is not None and getattr(self.viewport(), "grabbing", False) is not True:   # (map only)
+            # Each overlay in turn (bottom first), at the opacity its fade effect holds: rendered into OpenGL a
+            # graphics effect drew wrongly (an invisible cover black, captions twice their size), so the effects
+            # are off there and only keep the opacity (stage_effects).
+            painter.save()
+            painter.resetTransform()
+            for child in self.stage.children():
+                if not isinstance(child, QWidget) or not child.isVisible():
+                    continue
+                effect = child.graphicsEffect()
+                opacity = effect.opacity() if isinstance(effect, QGraphicsOpacityEffect) else 1.0
+                if opacity <= 0.002:
+                    continue
+                painter.setOpacity(opacity)
+                child.render(painter, child.pos())
+            painter.restore()
+
+    def stage_effects(self) -> None:
+        """Turns the overlays' opacity effects off (they keep their opacity: drawForeground applies it)."""
+        if self.stage is None:
+            return
+        for child in self.stage.children():
+            effect = child.graphicsEffect() if isinstance(child, QWidget) else None
+            if effect is not None:
+                effect.setEnabled(False)
+
+    def show_stage(self) -> None:
+        """Shows the off-screen overlays' parent, and with it the overlays not hidden on purpose (as showing the
+        window shows its children)."""
+        if self.stage is not None and not self.stage.isVisible():
+            self.stage.show()
+
+    def overlay_stage(self, window: QWidget) -> QWidget:
+        """The parent of the window's overlays: the window itself, or with gpu an off-screen widget of its size
+        and style whose children are drawn into the map's picture (see the class)."""
+        if not self.gpu:
+            return window
+        if self.stage is None:
+            self.stage = QWidget(None)
+            self.stage.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+            self.stage.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self.stage.setStyleSheet(window.styleSheet())
+            self.stage.resize(window.size())        # (shown with the window: show_stage)
+            self.destroyed.connect(self.stage.deleteLater)
+        return self.stage
+
+    # -- the camera --
+
+    def root(self) -> _Camera | None:
+        """The camera item (gpu; None otherwise), made anew after the scene was cleared."""
+        if not self.gpu or self.scene() is None:
+            return None
+        if self._root is None:
+            self.scene().setItemIndexMethod(QGraphicsScene.ItemIndexMethod.NoIndex)   # (all of it moves each frame)
+            self._root = _Camera()
+            self.scene().addItem(self._root)
+            self._root.setTransform(self.camera_transform())
+        return self._root
+
+    def scene_cleared(self) -> None:
+        """The scene was cleared (its camera item with it)."""
+        self._root = None
+
+    def add(self, item: QGraphicsItem) -> None:
+        """Puts an item on the map."""
+        root = self.root()
+        if root is not None:
+            item.setParentItem(root)
+        else:
+            self.scene().addItem(item)
+
+    def place(self, item: QGraphicsItem) -> QGraphicsItem:
+        """Puts an item added to the scene directly (scene.addPixmap and the like) on the map."""
+        root = self.root()
+        if root is not None:
+            item.setParentItem(root)
+        return item
+
+    def set_world_rect(self, rect: QRectF) -> None:
+        """The map's extent: the camera stops at its edges (as a view's scene rect does)."""
+        self.world_rect = QRectF(rect)
+        if not self.gpu and self.scene() is not None:
+            self.scene().setSceneRect(rect)
+
+    def set_camera(self, scale: float, center: QPointF | None) -> None:
+        """Shows the map at scale (screen pixels per map pixel) around center (None: where it is)."""
+        if not self.gpu:
+            self.resetTransform()
+            self.scale(scale, scale)
+            if center is not None:
+                self.centerOn(center)
+            return
+        vw, vh = self.viewport().width(), self.viewport().height()
+        c = QPointF(center) if center is not None else QPointF(self.camera_center)
+        r = self.world_rect
+        if not r.isEmpty() and scale > 0:
+            # As QGraphicsView.centerOn: inside the map, or the map centred when it is smaller than the view.
+            hw, hh = vw / 2 / scale, vh / 2 / scale
+            c.setX(r.center().x() if r.width() <= 2 * hw else clamp(c.x(), r.left() + hw, r.right() - hw))
+            c.setY(r.center().y() if r.height() <= 2 * hh else clamp(c.y(), r.top() + hh, r.bottom() - hh))
+        self.camera_center, self.camera_scale = c, scale
+        if self.scene() is not None:
+            frame = QRectF(0, 0, vw, vh)
+            if self.scene().sceneRect() != frame:
+                self.scene().setSceneRect(frame)
+                self.setSceneRect(frame)
+        root = self.root()
+        if root is not None:
+            root.setTransform(self.camera_transform())
+
+    def camera_transform(self) -> QTransform:
+        """Map (world) -> viewport."""
+        if not self.gpu:
+            return self.viewportTransform()
+        s, c = self.camera_scale, self.camera_center
+        return QTransform(s, 0, 0, s, self.viewport().width() / 2 - c.x() * s,
+                          self.viewport().height() / 2 - c.y() * s)
+
+    def to_world(self, point: QPointF) -> QPointF:
+        return self.camera_transform().inverted()[0].map(QPointF(point))
+
+    def from_world(self, point: QPointF) -> QPointF:
+        return self.camera_transform().map(QPointF(point))
+
+    def visible_world(self) -> QRectF:
+        """The part of the map in view."""
+        return self.camera_transform().inverted()[0].mapRect(QRectF(self.viewport().rect()))
+
+    def picture(self) -> QPixmap:
+        """What the view shows now (for a crossfade)."""
+        if self.gpu:
+            return QPixmap.fromImage(cinematic_gl.grab_view(self))
+        return self.viewport().grab()
 
 
 # -- window overlays ----------------------------------------------------------------------------------------
@@ -2045,10 +2286,17 @@ class CinemaFrame(_Overlay):
         d = vignette.devicePixelRatioF()
         cl, cr = round(w * (0.5 - VIGNETTE_CLEAR)), round(w * (0.5 + VIGNETTE_CLEAR))
         ct, cb = max(bar, round(h * (0.5 - VIGNETTE_CLEAR))), min(h - bar, round(h * (0.5 + VIGNETTE_CLEAR)))
+        # Only where the window is drawn anew: the caption and the experience bar change every frame, and drawing
+        # all of the vignette for them cost 4 ms a frame.
+        dirty = [QRectF(r) for r in event.region()]
         for x0, y0, x1, y1 in ((0, bar, w, ct), (0, cb, w, h - bar), (0, ct, cl, cb), (cr, ct, w, cb)):
-            if x1 > x0 and y1 > y0:
-                painter.drawPixmap(QRectF(x0, y0, x1 - x0, y1 - y0), vignette,
-                                   QRectF(x0 * d, y0 * d, (x1 - x0) * d, (y1 - y0) * d))
+            if x1 <= x0 or y1 <= y0:
+                continue
+            for part in dirty:
+                r = part.intersected(QRectF(x0, y0, x1 - x0, y1 - y0)).toAlignedRect()
+                if r.isEmpty():
+                    continue
+                painter.drawPixmap(QRectF(r), vignette, QRectF(r.x() * d, r.y() * d, r.width() * d, r.height() * d))
         if bar > 0:
             painter.fillRect(0, 0, w, bar, QColor("black"))
             painter.fillRect(0, h - bar, w, bar, QColor("black"))
@@ -2655,6 +2903,8 @@ class _Card:
     slot: int = 0               # 0 on top of its column, 1 under the newer one, ... SIDE_STACK and more: pushed off
     depth: float = 0.0          # slot, eased
     drawn: dict = field(default_factory=dict)   # its paper and banner, drawn once (SideShots._drawn)
+    shown: QRect | None = None  # where it was drawn last (SideShots.advance updates only what changes) ...
+    still: bool = False         # ... and whether that was as its settled picture
 
 
 class SideShots(_Overlay):
@@ -2703,10 +2953,33 @@ class SideShots(_Overlay):
             card.depth += (card.slot - card.depth) * k
             if abs(card.depth - card.slot) < SIDE_SETTLE:
                 card.depth = float(card.slot)      # (settled: it stands still)
+        # Only where a card changes (and where it was): over an OpenGL map the window's widgets are composed
+        # on the graphics card, and updating all of this window-sized overlay each frame meant drawing and
+        # uploading a 4K picture of it every frame while a picture stood at the side.
+        dirty = QRegion()
+        for card in self.cards:
+            if self._gone(card):
+                if card.shown is not None:
+                    dirty += card.shown
+            elif card.shown is None or not self._settled(card) or not card.still or card.age >= SIDE_LIFE:
+                now = self._bounds(card)
+                dirty += now if card.shown is None else QRegion(now).united(card.shown)
+                card.shown, card.still = now, self._settled(card)
         self.cards = [c for c in self.cards if not self._gone(c)]
         if not self.cards:
             self.hide()
-        self.update()
+        if not dirty.isEmpty():
+            self.update(dirty)
+
+    def _bounds(self, card: _Card) -> QRect:
+        """Where the card is drawn now (window pixels): paper, banner (dropping in), shadow, and the flash at its
+        spot while it flashes."""
+        paper, _, banner, center, scale, tilt = self.layout(card)
+        place = QTransform().translate(center.x(), center.y()).rotate(tilt).scale(scale, scale)
+        rect = place.mapRect(paper.united(banner).adjusted(-16, -28, 16, 16))
+        if card.age < SIDE_FLASH:
+            rect = rect.united(QRectF(card.origin.x() - 50, card.origin.y() - 50, 100, 100))
+        return rect.toAlignedRect().adjusted(-2, -2, 2, 2)
 
     def clear(self) -> None:
         self.cards = []

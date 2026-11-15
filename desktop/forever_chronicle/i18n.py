@@ -164,6 +164,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "settings.cine_ambience": "Umgebungsgeräusche der Gebiete und Wind auf Flugrouten",
         "settings.cine_ambience_tip": "Aus dem Spiel, bei Tag und Nacht; leise unter der Musik, in der Lautstärke der "
                                       "Klangeffekte.",
+        "settings.cine_gpu": "Mit der Grafikkarte zeichnen (flüssiger, bis 60 Bilder pro Sekunde)",
+        "settings.cine_gpu_tip": "Aus: der Prozessor zeichnet wie bisher. Läuft WoW gleichzeitig im Vordergrund, "
+                                 "teilen sich beide die Grafikkarte.",
         "settings.music_box": "Musik im Kino-Modus",
         "settings.music": "Hintergrundmusik abspielen",
         "settings.adventure_music": "Abenteuermusik aus dem Spiel (wechselt alle paar Stufen)",
@@ -795,6 +798,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "settings.cine_ambience": "Zone ambience and wind on flight paths",
         "settings.cine_ambience_tip": "From the game, by day and night; quiet under the music, at the sound effects' "
                                       "volume.",
+        "settings.cine_gpu": "Draw with the graphics card (smoother, up to 60 frames a second)",
+        "settings.cine_gpu_tip": "Off: the processor draws as before. With WoW running in front at the same time, "
+                                 "both share the graphics card.",
         "settings.music_box": "Music in cinematic mode",
         "settings.music": "Play background music",
         "settings.adventure_music": "Adventure music from the game (changes every few levels)",

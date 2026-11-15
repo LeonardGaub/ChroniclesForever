@@ -32,6 +32,7 @@ from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsScene
 
 from ..domain import maps
 from ..wow import map_art
+from . import cinematic_gl
 from .cinematic_fx import clamp
 from .image_loader import ImageLoader
 
@@ -92,15 +93,19 @@ class _Level:
 
 
 class WorldArt:
-    def __init__(self, scene: QGraphicsScene, background: bool = True):
-        """background: tiles are decoded in worker threads (False: at once, for the video export)."""
+    def __init__(self, scene: QGraphicsScene, background: bool = True, gpu: bool = False, root=None):
+        """background: tiles are decoded in worker threads (False: at once, for the video export).
+        gpu: the view is drawn by the graphics card: pictures are cinematic_gl.MapPicture items (textures).
+        root: the item the pictures hang under (the view's camera, cinematic_fx.CinemaView; None: the scene)."""
         self.scene = scene
+        self.gpu = gpu
+        self.root = root
         self.loader = ImageLoader(scene) if background else None
         found = _folder()
         self.detailed = found is not None and found[0].parent.name == "detail"
         self.levels: list[_Level] = []
-        self.pieces: dict[tuple[int, int], QGraphicsPixmapItem] = {}   # the base, one piece per cell ...
-        self.whole: QGraphicsPixmapItem | None = None    # ... and all of it, far out
+        self.pieces: dict = {}                           # the base, one piece per cell ...
+        self.whole = None                                 # ... and all of it, far out
         self.wanted: dict[tuple[int, int], int] = {}     # cell -> level index it should show (-1: the base)
         self.level = -1                                   # the level the zoom asks for
         self.far = False                                  # the whole base shows (not its pieces)
@@ -115,22 +120,41 @@ class WorldArt:
                 if i.isdigit() and j.isdigit():
                     level.known.add((int(i), int(j)))
             self.levels.append(level)
-        self._cut_base(QPixmap(str(base_path)))
+        self._cut_base(QImage(str(base_path)) if gpu else QPixmap(str(base_path)))
 
     @property
     def tiles(self) -> dict:
         """Every loaded tile, (level px, i, j) -> item (for tests and diagnostics)."""
         return {(lv.px, *cell): item for lv in self.levels for cell, item in lv.tiles.items()}
 
-    def _cut_base(self, base: QPixmap) -> None:
+    def _picture(self, picture):
+        """A map picture in the scene (QPixmap; a QImage for the graphics card), drawn smooth."""
+        if self.gpu:
+            item = cinematic_gl.MapPicture(picture)
+            self._add(item)
+            return item
+        item = self.scene.addPixmap(picture)
+        item.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
+        if self.root is not None:
+            item.setParentItem(self.root)
+        return item
+
+    def _add(self, item) -> None:
+        if self.root is not None:
+            item.setParentItem(self.root)
+        else:
+            self.scene.addItem(item)
+
+    def _cut_base(self, base) -> None:
         """The base picture as one piece per cell (a pixel of margin round each), so a cell with a tile does not
         draw the base under it; and whole, for far out."""
         if base.isNull():
             return
+        if self.gpu:
+            base = cinematic_gl.gpu_image(base)
         unit = map_art.TILE_UNITS
         k = base.width() / W                     # base pixels per world unit
-        self.whole = self.scene.addPixmap(base)
-        self.whole.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
+        self.whole = self._picture(base)
         self.whole.setScale(1 / k)
         self.whole.setZValue(Z_BASE - 0.5)
         self.whole.hide()
@@ -139,8 +163,7 @@ class WorldArt:
                 left, top = max(0, math.floor(i * unit * k) - 1), max(0, math.floor(j * unit * k) - 1)
                 right = min(base.width(), math.ceil((i + 1) * unit * k) + 1)
                 bottom = min(base.height(), math.ceil((j + 1) * unit * k) + 1)
-                item = self.scene.addPixmap(base.copy(left, top, right - left, bottom - top))
-                item.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
+                item = self._picture(base.copy(left, top, right - left, bottom - top))
                 item.setScale(1 / k)
                 item.setPos(left / k, top / k)
                 item.setZValue(Z_BASE)
@@ -152,6 +175,8 @@ class WorldArt:
             return
         item = self.scene.addPixmap(pixmap)
         item.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
+        if self.root is not None:
+            item.setParentItem(self.root)
         item.setPos(rect.topLeft())
         item.setScale(rect.width() / pixmap.width())
         item.setZValue(Z_CITIES)
@@ -238,7 +263,8 @@ class WorldArt:
             self._add_tile(n, cell, QImage(str(path)))
         else:
             level.pending.add(cell)
-            self.loader.request(str(path), lambda image, n=n, cell=cell: self._loaded(n, cell, image))
+            self.loader.request(str(path), lambda image, n=n, cell=cell: self._loaded(n, cell, image),
+                                convert=QImage.Format.Format_RGBA8888 if self.gpu else None)
 
     def _loaded(self, n: int, cell: tuple[int, int], image: QImage | None) -> None:
         self.levels[n].pending.discard(cell)
@@ -256,8 +282,7 @@ class WorldArt:
             level.known.discard(cell)
             return
         unit = map_art.TILE_UNITS
-        item = self.scene.addPixmap(QPixmap.fromImage(image))
-        item.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
+        item = self._picture(image if self.gpu else QPixmap.fromImage(image))
         item.setScale(1 / level.px)
         margin = map_art.TILE_MARGIN / level.px
         item.setPos(cell[0] * unit - margin, cell[1] * unit - margin)
