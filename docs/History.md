@@ -15,6 +15,20 @@ at the time: older entries may describe things that changed or were removed late
   showed through with its own lakes, misplaced coasts and place names. The tool now reads the game's liquid cells
   (WDT MAID → root ADT MH2O) and draws water itself: lakes one blue-grey, the sea blue-grey near coasts fading
   into the painted open sea; lava and slime stay as the minimap draws them; Quel'Thalas (no minimap) stays painted.
+- Coasts, second pass (the user: "the water and edge areas still look bad"): OpenMap's land masks (~0.8 units a
+  pixel, soft) stopped short of real coasts, so real land faded into a brownish "sea" with its rocks showing
+  through; and the open-sea colour, carried in from 14 units off, picked up the painted map's red-brown coastal
+  hatching (~25 units wide): a brown halo around every continent. Now the liquid draws the coasts (the masks
+  grown ~10 units only keep far-off junk away) and the sea is shaded by its distance from the real coast (dilation,
+  square and diamond in turn, at 1 px a unit): light at the shore, deeper by 7 units, the painted sea from 8 to 40
+  units, its colour taken only 44+ units off; the sea also goes on past the last minimap tiles.
+- Square spots in the sea (the user's screenshot, northern Stranglethorn): water was told by one colour per minimap
+  tile, and a tile whose deep water the minimap draws darker than its shallows showed its sea floor as dark land in
+  a tile-sized square; the minimap's shallow-water lightening showed neighbouring tiles' differently drawn sea as
+  squares too. Now well inside the liquid cells it is water whatever its colour (their bitmaps leave islands out:
+  checked on Tirisfal's lake islands), and only lakes get the lightening. Left as the game draws it: flat sand or
+  brown blocks (one map chunk each) where the minimap was never finished, e.g. the rim between Stranglethorn and
+  Deadwind Pass.
 - 4K performance (the user's screen, 2560×1440 at 150%), measured on screen: map one opaque picture per cell;
   vignette only where it darkens; the view masked under the letterbox bars; route layers in premultiplied ARGB
   (an Alpha8 layer drawn scaled converted every frame); the next route layer drawn on a worker thread; settled

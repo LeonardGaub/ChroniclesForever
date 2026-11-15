@@ -1,8 +1,9 @@
 """Builds the detailed world map for the cinematic from the game's minimap tiles, as OpenMap shows it when
 zoomed in far (its Map/Close.lua): the minimap's real tree cover, rocks, roads and buildings, softened and warmed
 toward the map's parchment. Its water is drawn anew (2026-11-15): where the game's own liquid data (each map tile's
-MH2O cells) says there is water, lakes and rivers in one blue-grey (WATER_RGB), the sea blue-grey along the coasts
-and the painted map's open sea colour farther out, so lakes and coasts keep the minimap's sharp shapes. Telling water
+MH2O cells) says there is water, lakes and rivers in one blue-grey (WATER_RGB), the sea shaded by its distance from
+the real coast (light at the shore, deeper out, then the painted map's open sea: SEA_*), so lakes and coasts keep the
+minimap's sharp shapes. That liquid, not OpenMap's coarse land masks, draws the coasts (MASK_GROW). Telling water
 by its colour on the minimap failed (dark meadows passed for lakes, dark green lakes for land), and the painted map
 showing through where water was cut out brought its own lakes and coasts (which lie off the real ones) and even its
 place names. Lava and slime stay as the minimap draws them. The painted seamless map (maps/world/,
@@ -67,20 +68,31 @@ WDT = {0: 775971, 1: 782779}   # world/maps/azeroth/azeroth.wdt, kalimdor.wdt (n
 WATER_LIKE = (28, 64)       # colour distance from the tile's water: water .. land
 LIQUID_BRIGHT = (100, 140)  # brightest channel: water .. not water (lava, slime)
 VOID_DARK = (8, 18)         # no data (the void past a map's edge): at most this bright .. not void
-WATER_RGB = (118, 138, 132)  # lakes, rivers and the sea along the coasts (a muted blue-grey; the painted map's own
-                            # water is olive-grey and read as mud next to the minimap's greens)
-OCEAN = {1250}              # LiquidType of the sea (by far the most cells): blue-grey near the coasts ...
-COAST_REACH = 5.0           # ... within about this many world units of land, then the painted map's open sea colour
-                            # (smoothed: its own coasts lie off the real ones, so it is taken only from ...
-SEA_CLEAR = 14              # ... this many world units off the coasts and more)
+WATER_RGB = (118, 138, 132)  # lakes and rivers (a muted blue-grey; the painted map's own water is olive-grey and read
+                            # as mud next to the minimap's greens)
+OCEAN = {1250}              # LiquidType of the sea (by far the most cells)
+# The sea by its distance from the real coast (2026-11-15, second pass): light at the shore (SEA_NEAR), deeper
+# SEA_DEEP_AT world units out (SEA_DEEP), then the painted map's open sea over SEA_FADE. Its colour is taken only
+# SEA_CLEAR units off every coast and carried in: the painted map's coasts lie off the real ones and are drawn with
+# a wide red-brown hatching (taken from 14 units out it made a brown halo around every continent).
+SEA_NEAR = (128, 148, 140)
+SEA_DEEP = (100, 122, 122)
+SEA_DEEP_AT = 7.0
+SEA_FADE = (8.0, 40.0)
+SEA_CLEAR = 44
+COAST_PX = 1.0              # the distance from the coast is measured at this many pixels per world unit ...
+COAST_MAX = 56              # ... up to this many world units
 # Land the client never finished: its minimap is void and its map tiles have the sea there, but the painted map has
 # Quel'Thalas north of the Plaguelands. No sea is drawn within this area (world units: left, top, right, bottom),
 # its edges this soft and lying out in the open sea (following the painted coast instead made lakes and patches of the
 # game's sea within the painted land)
 UNFINISHED = ((808, 64, 916, 136),)
 UNFINISHED_EDGE = 5.0
-MASK_GROW = 5               # OpenMap's land masks (coarse, soft at the coasts) grown by this many of their pixels
-SHALLOW = (10, 70)          # the minimap's water this bright (deep .. shallow) shows the water this much lighter ...
+MASK_GROW = 25              # OpenMap's land masks (coarse, soft, often short of the real coasts) grown by this many
+                            # of their pixels (about 10 world units): they only keep the minimap's far-off junk away;
+                            # the game's liquid draws the coasts (grown by 5, real land faded into the sea)
+SHALLOW = (10, 70)          # the minimap's water this bright (deep .. shallow) shows lakes and rivers this much
+                            # lighter ...
 SHALLOW_LIFT = 0.14         # ... at most
 SHORE_DARK = 0.22           # the water is this much darker right at the shore (a coast line, as the painted map's) ...
 SHORE_WIDTH = 0.35          # ... fading out over this many world units
@@ -208,10 +220,15 @@ class Minimap:
         deep = np.asarray(Image.fromarray((wet * 255).astype(np.uint8)).resize((512, 512), Image.NEAREST)
                           .filter(ImageFilter.MinFilter(9)), np.float32) > 0
         calm = deep & (bright < LIQUID_BRIGHT[0])
+        # Well inside the liquid it is water whatever its colour (the liquid's bitmaps leave islands out); only where
+        # a cell is partly wet does the colour tell (one colour for the tile took deep water drawn darker than the
+        # tile's shallows for land: a dark square of sea floor in Stranglethorn)
+        inner = np.asarray(Image.fromarray((deep * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(2)),
+                           np.float32) / 255
         if calm.sum() > 64:
             ref = np.median(a[calm], axis=0)                      # the tile's own water colour
             near = 1 - ramp(np.sqrt(((a - ref) ** 2).sum(axis=2)), WATER_LIKE)
-            water = cells * near * (1 - ramp(bright, LIQUID_BRIGHT))
+            water = cells * np.maximum(near, inner) * (1 - ramp(bright, LIQUID_BRIGHT))
         elif wet.any():
             water = cells * (1 - ramp(bright, LIQUID_BRIGHT)) * (1 - ramp(bright, (40, 90)))
         void = (1 - ramp(bright, VOID_DARK)) * (1 - water)
@@ -274,29 +291,22 @@ class Minimap:
 
 
 class Water:
-    """How the drawn sea looks: blue-grey near the coasts (COAST_REACH), farther out the painted map's open sea colour;
-    none past the game's map data (DATA_FADE); each as a picture of the world at
-    BASE_PX."""
+    """How the drawn sea looks, each as a picture of the world at BASE_PX: its distance from the real coast (the
+    minimap's dry land, from the game's liquid), the painted map's open sea carried in to the coasts, and how much the
+    game's map data counts (none past it: DATA_FADE)."""
 
-    def __init__(self, painted_base: Image.Image, masks, sources):
+    def __init__(self, painted_base: Image.Image, mini: "Minimap", sources):
         size = painted_base.size
         px = BASE_PX
-        land = np.zeros((size[1], size[0]), np.float32)
-        for ui_map, m in masks.items():
-            cl, cr, ct, cb = maps.CONTINENT_IN_WORLD[ui_map]
-            box = (round(cl * W * px), round(ct * H * px), round(cr * W * px), round(cb * H * px))
-            layer = Image.new("L", size, 0)        # (a continent may reach past the world's picture)
-            layer.paste(m.resize((box[2] - box[0], box[3] - box[1]), Image.BILINEAR), box[:2])
-            land = np.maximum(land, np.asarray(layer, np.float32) / 255)
-        near = np.clip(self._blur((land > 0.5).astype(np.float32), COAST_REACH * px / 2) * 3, 0, 1)
-        self.coast = Image.fromarray((near * 255).astype(np.uint8))
+        self.coast = Image.fromarray(self._coast_distance(mini), "F").resize(size, Image.BILINEAR)
+        far = np.asarray(self.coast, np.float32)
         # The painted open sea, carried to the coasts (a normalized blur, wider where none is near)
-        clear = self._blur((land > 0.02).astype(np.float32), SEA_CLEAR * px / 2) < 0.01
+        clear = far >= SEA_CLEAR
         base = np.asarray(painted_base, np.float32)
         colour = np.zeros_like(base)
         filled = np.zeros((size[1], size[0]), bool)
         weight0 = clear.astype(np.float32)
-        for sigma in (8, 32, 128, 512):
+        for sigma in (12, 40, 128, 512):
             weight = self._blur(weight0, sigma)
             ok = (weight > 0.05) & ~filled
             for c in range(3):
@@ -312,6 +322,42 @@ class Water:
         fade = self._blur(np.asarray(have, np.float32) / 255, DATA_FADE * px / 2)
         self.data = Image.fromarray((np.clip((fade - 0.5) / 0.45, 0, 1) * np.asarray(have) / 255 * 255)
                                     .astype(np.uint8))
+
+    @classmethod
+    def _coast_distance(cls, mini: "Minimap") -> np.ndarray:
+        """World units from the nearest land (up to COAST_MAX), at COAST_PX: the minimap's dry land within OpenMap's
+        (grown) land masks, measured by dilating it a pixel at a time, square and diamond in turn (about round)."""
+        size = (round(W * COAST_PX), round(H * COAST_PX))
+        dry = Image.new("L", size, 0)
+        for n, (sl, st, sr, sb, fid, _, root) in enumerate(mini.sources):
+            box = tuple(math.floor(v * COAST_PX) for v in (sl, st, sr, sb))
+            dry.paste(mini._source(fid, root)[1].resize((box[2] - box[0], box[3] - box[1]), Image.BILINEAR), box[:2])
+            print(f"  coast: {n + 1}/{len(mini.sources)} minimap tiles", end="\r")
+        print()
+        mask = np.zeros((size[1], size[0]), np.uint8)
+        for ui_map, m in mini.masks.items():
+            cl, cr, ct, cb = maps.CONTINENT_IN_WORLD[ui_map]
+            box = (round(cl * W * COAST_PX), round(ct * H * COAST_PX), round(cr * W * COAST_PX),
+                   round(cb * H * COAST_PX))
+            layer = Image.new("L", size, 0)        # (a continent may reach past the world's picture)
+            layer.paste(m.resize((box[2] - box[0], box[3] - box[1]), Image.BILINEAR), box[:2])
+            mask = np.maximum(mask, np.asarray(layer))
+        cur = (np.asarray(dry) > 127) & (mask > 127)
+        dist = np.full(cur.shape, float(COAST_MAX), np.float32)
+        for n in range(int(COAST_MAX * COAST_PX) + 1):
+            dist[cur & (dist == COAST_MAX)] = n / COAST_PX
+            grown = cur.copy()
+            grown[1:] |= cur[:-1]
+            grown[:-1] |= cur[1:]
+            grown[:, 1:] |= cur[:, :-1]
+            grown[:, :-1] |= cur[:, 1:]
+            if n % 2:                                # square every other step
+                diag = grown.copy()
+                diag[1:] |= grown[:-1]
+                diag[:-1] |= grown[1:]
+                grown = diag
+            cur = grown
+        return cls._blur(dist, 1.5 * COAST_PX)
 
     @staticmethod
     def _blur(a: np.ndarray, sigma: float) -> np.ndarray:
@@ -332,7 +378,8 @@ class Water:
             else small
 
     def at(self, x0: float, y0: float, size, px: float) -> tuple[np.ndarray, ...]:
-        """(near a coast, how much the map data counts: each 0..1; the open sea's colour) of the rectangle."""
+        """(world units from the coast, how much the map data counts (0..1), the open sea's colour) of the
+        rectangle."""
         k = BASE_PX / px
         args = (k, 0, x0 * BASE_PX, 0, k, y0 * BASE_PX)
         return tuple(np.asarray(p.transform(size, Image.AFFINE, args, Image.BILINEAR), np.float32) /
@@ -376,12 +423,15 @@ def detailed(painted: Painted, mini: Minimap, water: Water, x0: float, y0: float
     """The detailed map of a rectangle (opaque RGB), or None when need_land and the minimap has no land there."""
     found = mini.at(x0, y0, size, px)
     if found is None:
-        return None if need_land else painted.at(x0, y0, size, px)
+        if need_land:
+            return None
+        none = Image.new("L", size, 0)
+        found = (Image.new("RGB", size), none, none, none, none, none)
     colour, land, wet, ocean, shallow, blank = found
     if need_land and np.asarray(land).max() < 8:
         return None
-    coast, data, open_sea = water.at(x0, y0, size, px)
-    under = painted.at(x0, y0, size, px)
+    dist, data, open_sea = water.at(x0, y0, size, px)
+    under = np.asarray(painted.at(x0, y0, size, px), np.float32)
     xs = x0 + (np.arange(size[0]) + 0.5) / px
     ys = y0 + (np.arange(size[1]) + 0.5) / px
     allowed = np.ones((size[1], size[0]), np.float32)
@@ -391,19 +441,27 @@ def detailed(painted: Painted, mini: Minimap, water: Water, x0: float, y0: float
     lit = np.asarray(land, np.float32) / 255
     # Darker right off the shore (a coast line, as on the painted map), lighter where the minimap's water is shallow
     shore = np.asarray(land.filter(ImageFilter.GaussianBlur(max(0.6, SHORE_WIDTH * px / 2))), np.float32) / 255
-    shade = (1 - SHORE_DARK * np.clip(shore * 2.2, 0, 1)) * (1 + SHALLOW_LIFT * np.asarray(shallow, np.float32) / 255)
+    shore_line = 1 - SHORE_DARK * np.clip(shore * 2.2, 0, 1)
+    shade = shore_line * (1 + SHALLOW_LIFT * np.asarray(shallow, np.float32) / 255)
     wet = np.asarray(wet, np.float32) / 255
     lake = np.clip(wet - np.asarray(ocean, np.float32) / 255, 0, 1) * (1 - lit)
     # Whatever is not land nor a lake within the map data is sea (its liquid, the void past the ground, the minimap's
-    # odd near-black pixels outside OpenMap's land), except on unfinished land
+    # odd near-black pixels outside OpenMap's land), except on unfinished land; past the map data all is sea
     sea_part = np.clip(1 - lit - lake, 0, 1) * (1 - np.asarray(blank, np.float32) / 255)
     of_sea = np.clip(sea_part / np.maximum(lake + sea_part, 1e-3), 0, 1)[..., None]  # the sea's share of the water
-    blue = np.array(WATER_RGB, np.float32)
-    tone = blue * (1 - of_sea) + (blue * coast[..., None] + open_sea * (1 - coast[..., None])) * of_sea
-    sea = Image.fromarray((tone * shade[..., None]).clip(0, 255).astype(np.uint8))
-    shown = (lake + sea_part * allowed) * data
-    out = Image.composite(sea, under, Image.fromarray((np.clip(shown, 0, 1) * 255).astype(np.uint8)))
-    return Image.composite(colour, out, land)
+    smooth = lambda x, lo, hi: (lambda u: u * u * (3 - 2 * u))(np.clip((x - lo) / (hi - lo), 0, 1))  # noqa: E731
+    deep = smooth(dist, 0.5, SEA_DEEP_AT)[..., None]
+    near = np.array(SEA_NEAR, np.float32) * (1 - deep) + np.array(SEA_DEEP, np.float32) * deep
+    out_far = smooth(dist, *SEA_FADE)[..., None]
+    # (the sea is lighter only by its distance from the coast: the minimap draws neighbouring tiles' sea in
+    # different shades, and lifted by them it showed squares)
+    sea_tone = near * shore_line[..., None] * (1 - out_far) + open_sea * out_far
+    lake_tone = np.array(WATER_RGB, np.float32) * shade[..., None]
+    tone = lake_tone * (1 - of_sea) + sea_tone * of_sea
+    shown = np.clip((lake + sea_part * allowed) * data + (1 - data) * allowed * (1 - lit), 0, 1)[..., None]
+    out = tone * shown + under * (1 - shown)
+    out = np.asarray(colour, np.float32) * lit[..., None] + out * (1 - lit[..., None])
+    return Image.fromarray(out.clip(0, 255).astype(np.uint8))
 
 
 def load(openmap: Path, install_folder: Path | None, world: Path) -> tuple[Painted, Minimap, Water]:
@@ -438,9 +496,11 @@ def load(openmap: Path, install_folder: Path | None, world: Path) -> tuple[Paint
     for ui_map in CONTINENTS.values():
         img = Image.open(openmap / "Media" / "Textures" / "MapMiniLand" / f"{ui_map}.tga").getchannel("A")
         masks[ui_map] = img
-    grown = {ui_map: m.filter(ImageFilter.MaxFilter(MASK_GROW)) for ui_map, m in masks.items()}
+    grown = {ui_map: m.point(lambda v: 255 if v > 24 else 0).filter(ImageFilter.MaxFilter(MASK_GROW))
+             for ui_map, m in masks.items()}
     painted = Painted(world)
-    return painted, Minimap(storage, sources, grown, zone_at, zone_tones), Water(painted.base, masks, sources)
+    mini = Minimap(storage, sources, grown, zone_at, zone_tones)
+    return painted, mini, Water(painted.base, mini, sources)
 
 
 def main() -> None:
