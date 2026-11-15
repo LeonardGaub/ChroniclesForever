@@ -4,6 +4,25 @@ The session notes that used to be the "History" section of `NEXT_STEPS.md`, newe
 at the time: older entries may describe things that changed or were removed later. The current state is in
 `NEXT_STEPS.md`.
 
+### Cinematic: detailed minimap world map, 4K speed (2026-11-14/15)
+- The user asked to try OpenMap's zoomed-in map (the game's minimap tiles) in the cinematic, then to show only it
+  (the fade from the painted map looked bad). `tools/build_minimap_detail.py` bakes `maps/detail/` (base.jpg, 16/,
+  40/; ~65 MB, gitignored): the minimap, tinted toward the parchment, opaque at every level; `ui/world_art.py`
+  shows one picture per 32-unit cell (the finest loaded), the whole base far out, and takes no city maps. Without
+  `maps/detail/` the painted map serves as before.
+- Water: telling it by the minimap's colour failed (dark green lakes kept, dark meadows cut) and the painted map
+  showed through with its own lakes, misplaced coasts and place names. The tool now reads the game's liquid cells
+  (WDT MAID → root ADT MH2O) and draws water itself: lakes one blue-grey, the sea blue-grey near coasts fading
+  into the painted open sea; lava and slime stay as the minimap draws them; Quel'Thalas (no minimap) stays painted.
+- 4K performance (the user's screen, 2560×1440 at 150%), measured on screen: map one opaque picture per cell;
+  vignette only where it darkens; the view masked under the letterbox bars; route layers in premultiplied ARGB
+  (an Alpha8 layer drawn scaled converted every frame); the next route layer drawn on a worker thread; settled
+  side screenshots drawn once; a layer blended only in the 64-px blocks the route reaches (2–4 % late in a
+  journey), pictures of let-go layers reused instead of freed (freeing cost ~10 ms on the window thread). Main
+  before: 16–19 fps at 4×, 13 at 10×; after: 30 fps (the cap) at 4×, 25–26 at 10×, late in the journey too.
+- Left: some frames still spike while the worker builds a layer (on Windows, Qt calls on the worker hand Python's
+  lock back and forth and starve the window thread); a tiled route store would remove the jobs.
+
 ### Cinematic: smoother 10× replay (2026-11-13)
 - The user found 10× laggy and asked whether route lines need culling. Measured on the user's own database
   (copied, off screen, 1920×1080): at 10× the camera zooms about 1 % per frame, right at the old `LAYER_STEADY`, so

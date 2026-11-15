@@ -5,3 +5,6 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 dist/
+
+# the detailed world map (tools/build_minimap_detail.py, ~65 MB): baked on each PC, not in git (yet)
+desktop/forever_chronicle/maps/detail/

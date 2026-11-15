@@ -162,3 +162,51 @@ def test_chosen_kinds_pause_large_in_the_middle(app, ctx, imported, tmp_path):
     assert window.photo_on and not window.side.cards and not window.side_queue, "large in the middle"
     assert window.t == shot.time, "paused right at its moment"
     window.close()
+
+
+def test_a_settled_side_picture_is_drawn_once_and_then_placed(app):
+    """Standing still, a card is drawn once into a picture placed on whole screen pixels each frame; a newer one
+    pushing it under makes it move (drawn each frame) until it settles again in its new place."""
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QPainter, QPixmap
+    from PySide6.QtWidgets import QWidget
+
+    from forever_chronicle.ui import cinematic_fx as fx
+
+    parent = QWidget()
+    parent.resize(1600, 900)
+    side = fx.SideShots(parent)
+    side.setGeometry(0, 0, 1600, 900)
+    side.area = QRectF(0, 90, 1600, 720)
+    picture = QPixmap(320, 180)
+    picture.fill(QColor("#6a8"))
+    first = side.add(shot_cue(1, "a"), picture, QPointF(800, 450))
+
+    def paint():
+        image = QImage(1600, 900, QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(0)
+        painter = QPainter(image)
+        for card in list(side.cards):
+            side._paint_card(painter, card)
+        painter.end()
+        return image
+
+    for _ in range(int(fx.SIDE_SETTLED * 30) + 2):
+        side.advance(1 / 30)
+    assert side._settled(first)
+    paint()
+    still = first.drawn["still"]
+    paint()
+    assert first.drawn["still"] is still, "drawn once, then only placed"
+    at = still[2]
+    assert (at.x() * 1.0).is_integer() and (at.y() * 1.0).is_integer(), "on whole pixels"
+
+    for _ in range(3):                                 # three more in the two columns: it goes under one
+        side.add(shot_cue(2, "b"), picture, QPointF(800, 450))
+    side.advance(1 / 30)
+    assert first.slot == 1 and not side._settled(first), "moving under the newer one"
+    for _ in range(int(fx.SIDE_SETTLED * 30) + 40):
+        side.advance(1 / 30)
+    assert side._settled(first) and first.depth == 1.0, "settled in its new place"
+    paint()
+    assert first.drawn["still"][0][0] == 1, "drawn anew for its new place"

@@ -80,7 +80,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6.QtCore import QEasingCurve, QElapsedTimer, QEvent, QPointF, QPropertyAnimation, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (QGraphicsOpacityEffect, QGraphicsPathItem, QGraphicsScene, QGraphicsView, QHBoxLayout,
                                QLabel, QPushButton, QToolTip, QWidget)
 
@@ -444,7 +444,12 @@ class CinematicWindow(QWidget):
         still: how standstills play (STILL_MODES; default: the choice kept in the settings)."""
         super().__init__(None, Qt.WindowType.Window)
         self.setWindowTitle(tr("cine.title"))
-        self.setStyleSheet(f"background: black; color: {theme.TEXT};")
+        # Black for its children as before; the window itself paints nothing: the map view covers all of it (and
+        # the letterbox bars the rest), and filling a 4K window black under it each frame cost ~3 ms.
+        self.setStyleSheet(f"QWidget {{ background: black; color: {theme.TEXT}; }} "
+                           "CinematicWindow { background: transparent; }")
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.ctx = ctx
         self.character_id = character_id
@@ -726,6 +731,8 @@ class CinematicWindow(QWidget):
         self.sound.music.stop()
         self.sound.ambience.want(None)
         self.sound.wind.want(None)
+        if self.route_item is not None:
+            self.route_item.release()               # (its layers' pictures are large)
         super().closeEvent(event)
 
     def resizeEvent(self, event) -> None:
@@ -770,6 +777,12 @@ class CinematicWindow(QWidget):
         self.xp_bar.setGeometry((r.width() - width) // 2, r.height() - full + int(full * 0.22), width, height)
         for effect in self.caption_effects:
             effect.setOpacity(self.frame.progress ** 2)
+        # The map is not drawn under the letterbox bars (a quarter of the window, opaque black over it).
+        bar = self.frame.bar()
+        if bar > 0:
+            self.view.setMask(QRegion(0, bar, r.width(), max(1, r.height() - 2 * bar)))
+        else:
+            self.view.clearMask()
 
     def _layout_toasts(self) -> None:
         r = self.rect()

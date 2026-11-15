@@ -17,6 +17,7 @@ BASE_PX = 4            # pixels per world unit of world/base.jpg
 TILE_PX = 16           # ... and of the detail tiles (OpenMap bakes its zones at 16)
 TILE_UNITS = 32        # world units a detail tile covers (each way) ...
 TILE_MARGIN = 2        # ... plus this many pixels of its neighbours on every side
+MINI_PX = 40           # ... and of the finest detailed map tiles (maps/detail/40/, the game's minimap)
 
 
 def maps_dir() -> Path:

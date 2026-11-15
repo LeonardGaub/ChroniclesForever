@@ -37,7 +37,9 @@ from __future__ import annotations
 import bisect
 import math
 import random
+import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt
@@ -98,6 +100,10 @@ PREPARED_FRAMES = 300      # ... this many frames after they were drawn
 LOD_PIXEL = 0.6            # zoomed out, route points closer than this (screen px) are left out
 LOD_BASE = 0.02            # ... in steps of scene units doubling from this one
 WORLD_LAYER_SCALE = 2.5    # screen px per scene unit of the whole map's layer
+LAYER_BLOCK = 64           # a layer is blended onto the screen only in blocks this size (px) the route reaches ...
+BLOCK_PAD = 8              # ... a piece's box grown by this much (px, wider than the outline pen and its smoothing)
+BLOCK_RECTS = 48           # ... in at most this many rectangles (each a call), else whole
+BLOCK_SHARE = 0.5          # ... and only while they cover less than this share of it
 SPIRIT_TINT = QColor(96, 116, 142)    # the spirit world's light: grey tones in this colour
 LETTERBOX = 2.2            # aspect ratio of the picture between the bars
 BARS_SECONDS = 1.2         # time the bars take to slide in
@@ -290,30 +296,105 @@ def _plate(painter: QPainter, rect: QRectF, stops, radius: float = 0.0) -> None:
 
 # -- route --------------------------------------------------------------------------------------------------
 
+_builder: ThreadPoolExecutor | None = None
+
+
+def _route_builder() -> ThreadPoolExecutor:
+    """The one thread that draws the window's next route layers (RouteItem._start_next)."""
+    global _builder
+    if _builder is None:
+        _builder = ThreadPoolExecutor(1, thread_name_prefix="route")
+    return _builder
+
+
+def _let_go(images: list) -> None:
+    images.clear()                                  # (on the worker thread: freed there)
+
+
+POOL_LAYERS = 2            # the pictures of this many let-go layers are kept for the next ones (_OldLayer.ready)
+_pool: list[tuple[QImage, QImage, bytearray]] = []   # (outline, lines, the blocks drawn on them), latest last
+_pool_lock = threading.Lock()
+
+
+def release_pictures() -> None:
+    """Lets go of the pictures kept for next layers (the window closed)."""
+    with _pool_lock:
+        gone = list(_pool)
+        _pool.clear()
+    if gone and _builder is not None:
+        try:
+            _builder.submit(_let_go, gone)
+        except RuntimeError:                        # (shut down)
+            pass
+
+
+def _block_rects(blocks: bytearray, cols: int, x0: int, y0: int, x1: int, y1: int) -> list[tuple[int, int, int, int]]:
+    """The marked blocks within x0..x1, y0..y1 (ends exclusive) of a grid cols wide, as few rectangles (in blocks,
+    ends exclusive): the runs of each row, merged with the same run in the rows below."""
+    out: list[tuple[int, int, int, int]] = []
+    going: dict[tuple[int, int], int] = {}      # run -> the row it began in
+    for y in range(y0, y1):
+        row = {run: going.pop(run, y) for run in _block_runs(blocks, y * cols, x0, x1)}
+        out += [(a, top, e, y) for (a, e), top in going.items()]   # runs that ended above this row
+        going = row
+    out += [(a, top, e, y1) for (a, e), top in going.items()]
+    return out
+
+
+def _area(rects) -> int:
+    """Blocks in the rectangles."""
+    return sum((x1 - x0) * (y1 - y0) for x0, y0, x1, y1 in rects)
+
+
+def _block_runs(blocks: bytearray, start: int, x0: int, x1: int) -> list[tuple[int, int]]:
+    """(first, end) of the runs of marked blocks from x0 to x1 (end exclusive) in the row starting at start."""
+    runs, x = [], x0
+    while x < x1:
+        a = blocks.find(1, start + x, start + x1)
+        if a < 0:
+            break
+        e = blocks.find(0, a, start + x1)
+        e = start + x1 if e < 0 else e
+        runs.append((a - start, e - start))
+        x = e - start
+    return runs
+
+
 class _OldLayer:
-    """The route older than the trail, drawn once and reused while the camera stays near it: its outlines (an
-    alpha mask) and its lines, each at the old route's alpha, so a road walked twice looks stronger as before.
+    """The route older than the trail, drawn once and reused while the camera stays near it: its outlines (black,
+    as they always were on it) and its lines, each at the old route's alpha, so a road walked twice looks stronger
+    as before. Both are premultiplied ARGB: an alpha-only picture drawn even a little scaled (the camera's zoom
+    drifts between layers) was converted on every frame, 7-8 ms at 4K instead of 1-4.
     Pieces are only ever added whole and in order, so the layer looks as if the old route had been drawn at once.
 
-    A layer may be made from another (source) at the same scale, moved by whole pixels: only the pieces reaching
-    out of the source are drawn, then the part both share is copied over from the source (RouteItem._old_layer)."""
+    A layer may be made from another (source) at the same scale and size, moved by whole pixels: only the pieces
+    reaching out of the source are drawn, then the part both share is copied over from the source
+    (RouteItem._old_layer).
+
+    Its pictures are made when it is first drawn on (ready), so the window's next layer can be made, cleared and
+    drawn whole on the route's worker thread (RouteItem._start_next). The route covers a few percent of a layer, so
+    it notes the blocks (LAYER_BLOCK) drawn on: only those are blended onto the screen (draw), copied to a moved
+    layer (take_source), and cleared when its pictures serve the next layer (_pool). Making, clearing and copying
+    two 4K-sized pictures whole several times a second (~28 ms each time, mostly the system handing out fresh
+    memory) slowed the window's own drawing meanwhile (2026-11-15)."""
 
     def __init__(self, view_transform: QTransform, rect: QRectF, dpr: float, segments: int):
         """A layer showing rect (in view coordinates of view_transform)."""
         self._setup(view_transform * QTransform.fromTranslate(-rect.left(), -rect.top()), rect.size(), dpr, segments)
 
-    def _setup(self, to_layer: QTransform, size, dpr: float, segments: int) -> None:
+    def _setup(self, to_layer: QTransform, size, dpr: float, segments: int, pixels: QSize | None = None) -> None:
         self.dpr = dpr
         self.to_layer = to_layer                                   # scene -> layer
         self.scale = to_layer.m11()
         self.from_layer = to_layer.inverted()[0]
-        self.scene_rect = self.from_layer.mapRect(QRectF(0, 0, size.width(), size.height()))
-        pixels = QSize(math.ceil(size.width() * dpr), math.ceil(size.height() * dpr))
-        self.outline = QImage(pixels, QImage.Format.Format_Alpha8)
-        self.lines = QImage(pixels, QImage.Format.Format_ARGB32_Premultiplied)
-        for image in (self.outline, self.lines):
-            image.setDevicePixelRatio(dpr)
-            image.fill(0)
+        self.pixels = pixels or QSize(math.ceil(size.width() * dpr), math.ceil(size.height() * dpr))
+        self.scene_rect = self.from_layer.mapRect(QRectF(0, 0, self.pixels.width() / dpr, self.pixels.height() / dpr))
+        self.cols = math.ceil(self.pixels.width() / LAYER_BLOCK)
+        self.rows = math.ceil(self.pixels.height() / LAYER_BLOCK)
+        self.blocks = bytearray(self.cols * self.rows)   # 1 where something may be drawn (row by row), see draw
+        self.outline: QImage | None = None    # made by ready()
+        self.lines: QImage | None = None
+        self.cancelled = False                # dropped while its worker draws it: the worker stops
         self.done = [0] * segments          # per segment: the lines up to this point are on the layer
         self.asked: list[int] | None = None   # RouteItem._grow: the last point per segment it was grown to in full
         self.used = 0                         # RouteItem.frame it last served in
@@ -327,40 +408,126 @@ class _OldLayer:
 
     @classmethod
     def moved(cls, source: _OldLayer, area: QRectF) -> _OldLayer:
-        """A layer at source's scale covering about area (scene), placed whole pixels from source."""
+        """A layer the size of source, at its scale, centred on area (scene), placed whole pixels from source."""
         d = source.dpr
-        corner = source.to_layer.map(area.topLeft())
-        kx, ky = round(corner.x() * d), round(corner.y() * d)
+        centre = source.to_layer.map(area.center())
+        kx = round(centre.x() * d - source.pixels.width() / 2)
+        ky = round(centre.y() * d - source.pixels.height() / 2)
         layer = cls.__new__(cls)
-        layer._setup(source.to_layer * QTransform.fromTranslate(-kx / d, -ky / d),
-                     area.size() * source.scale, d, len(source.done))
+        layer._setup(source.to_layer * QTransform.fromTranslate(-kx / d, -ky / d), None, d, len(source.done),
+                     QSize(source.pixels))
         layer.source, layer.shift = source, (kx, ky)
         pad = 8 / source.scale
         layer.keep = source.scene_rect.adjusted(pad, pad, -pad, -pad)
         # Lines are drawn only where the copy does not reach (and a little into it, to be safe).
-        shared = QRectF(-kx / d, -ky / d, source.lines.width() / d, source.lines.height() / d).adjusted(2, 2, -2, -2)
-        whole = QRect(-2, -2, math.ceil(layer.lines.width() / d) + 4, math.ceil(layer.lines.height() / d) + 4)
+        shared = QRectF(-kx / d, -ky / d, source.pixels.width() / d, source.pixels.height() / d).adjusted(2, 2, -2, -2)
+        whole = QRect(-2, -2, math.ceil(layer.pixels.width() / d) + 4, math.ceil(layer.pixels.height() / d) + 4)
         layer.strip = QRegion(whole).subtracted(QRegion(QRect(
             QPoint(math.ceil(shared.left()), math.ceil(shared.top())),
             QPoint(math.floor(shared.right()) - 1, math.floor(shared.bottom()) - 1))))
         return layer
 
+    def __del__(self):
+        """Its pictures serve a next layer (_pool; the oldest there let go): freeing two 4K-sized pictures took
+        ~10 ms, and fresh ones cost even more once drawn on. Let go on the route's worker thread, if there is one."""
+        outline, lines = getattr(self, "outline", None), getattr(self, "lines", None)
+        if outline is None or lines is None:
+            return
+        with _pool_lock:
+            _pool.append((outline, lines, self.blocks))
+            gone = list(_pool[:-POOL_LAYERS])
+            del _pool[:-POOL_LAYERS]
+        if gone and _builder is not None:
+            try:
+                _builder.submit(_let_go, gone)
+            except RuntimeError:                    # (shut down)
+                pass
+
+    def ready(self) -> None:
+        """Makes its pictures, clear: those of a let-go layer of its size if there are (only the blocks drawn on
+        them cleared), else new ones."""
+        if self.lines is not None:
+            return
+        found = None
+        with _pool_lock:
+            for i in range(len(_pool) - 1, -1, -1):
+                if _pool[i][1].size() == self.pixels:
+                    found = _pool.pop(i)
+                    break
+        b = LAYER_BLOCK
+        rects = _block_rects(found[2], self.cols, 0, 0, self.cols, self.rows) if found is not None else []
+        if found is None:
+            self.outline = QImage(self.pixels, QImage.Format.Format_ARGB32_Premultiplied)
+            self.lines = QImage(self.pixels, QImage.Format.Format_ARGB32_Premultiplied)
+        else:
+            self.outline, self.lines, _ = found
+        if found is None or _area(rects) > BLOCK_SHARE * self.cols * self.rows:
+            self.outline.fill(0)
+            self.lines.fill(0)
+        else:
+            for image in (self.outline, self.lines):
+                image.setDevicePixelRatio(1.0)
+                p = QPainter(image)
+                p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+                for x0, y0, x1, y1 in rects:
+                    p.fillRect(QRect(x0 * b, y0 * b, (x1 - x0) * b, (y1 - y0) * b), Qt.GlobalColor.transparent)
+                p.end()
+        self.outline.setDevicePixelRatio(self.dpr)
+        self.lines.setDevicePixelRatio(self.dpr)
+
     def take_source(self) -> None:
-        """Copies the part shared with the source over (its pieces are the same up to the same point)."""
-        d = self.dpr
-        for mine, theirs in ((self.lines, self.source.lines), (self.outline, self.source.outline)):
-            p = QPainter(mine)
-            p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
-            p.drawImage(QPointF(-self.shift[0] / d, -self.shift[1] / d), theirs)
-            p.end()
+        """Copies the part shared with the source over (its pieces are the same up to the same point): the blocks
+        drawn on there (the rest is clear on both), or all of it when that is most."""
+        self.ready()
+        source, d, b = self.source, self.dpr, LAYER_BLOCK
+        if source.lines is not None:
+            kx, ky = self.shift
+            rects = _block_rects(source.blocks, source.cols, 0, 0, source.cols, source.rows)
+            if _area(rects) > BLOCK_SHARE * source.cols * source.rows:
+                rects = [(0, 0, source.cols, source.rows)]
+            for mine, theirs in ((self.lines, source.lines), (self.outline, source.outline)):
+                p = QPainter(mine)
+                p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+                for x0, y0, x1, y1 in rects:
+                    left, top = x0 * b, y0 * b
+                    right, bottom = min(theirs.width(), x1 * b), min(theirs.height(), y1 * b)
+                    p.drawImage(QPointF((left - kx) / d, (top - ky) / d), theirs,
+                                QRect(left, top, right - left, bottom - top))
+                p.end()
+            for x0, y0, x1, y1 in rects:            # its blocks come along, moved by the same pixels
+                self._mark_px(x0 * b - kx, y0 * b - ky, x1 * b - 1 - kx, y1 * b - 1 - ky)
         self.source, self.keep, self.strip = None, QRectF(), QRegion()
+
+    def mark(self, box: QRectF) -> None:
+        """Notes that something was drawn within box (scene), see draw."""
+        r = self.to_layer.mapRect(box)
+        d, pad = self.dpr, BLOCK_PAD
+        self._mark_px(math.floor((r.left() - pad) * d), math.floor((r.top() - pad) * d),
+                      math.ceil((r.right() + pad) * d), math.ceil((r.bottom() + pad) * d))
+
+    def _mark_px(self, left: int, top: int, right: int, bottom: int) -> None:
+        """Marks the blocks reaching the pixels left..right, top..bottom (inclusive)."""
+        b = LAYER_BLOCK
+        x0, x1 = max(0, left // b), min(self.cols - 1, right // b)
+        y0, y1 = max(0, top // b), min(self.rows - 1, bottom // b)
+        if x1 < x0 or y1 < y0:
+            return
+        ones = b"\x01" * (x1 - x0 + 1)
+        for y in range(y0, y1 + 1):
+            self.blocks[y * self.cols + x0:y * self.cols + x1 + 1] = ones
 
     def ratio(self, view_transform: QTransform) -> float:
         return view_transform.m11() / self.scale
 
     def draw(self, painter: QPainter, image: QImage) -> None:
         """Only the part of the layer on screen: the layer reaches well past the view (LAYER_MARGIN), and blending
-        all of it, scaled and smoothed, every frame cost more than drawing the trail."""
+        all of it, scaled and smoothed, every frame cost more than drawing the trail. And of that only the blocks
+        the route reaches (marked as it is drawn): even late in a journey it covers a few percent of the view, and
+        blending two 4K-sized pictures whole cost 7 ms a frame (2026-11-15). Each block is clipped to whole screen
+        pixels, its edges rounded alike for its neighbours, and read with a few pixels around it, so the screen
+        shows exactly what blending the whole picture would."""
+        if image is None:
+            return                                  # nothing drawn on it yet
         painter.save()
         painter.setWorldTransform(self.from_layer * painter.worldTransform())
         seen = painter.worldTransform().inverted()[0].mapRect(QRectF(painter.viewport()))
@@ -369,9 +536,34 @@ class _OldLayer:
         right = min(image.width(), math.ceil(seen.right() * d) + 2)
         bottom = min(image.height(), math.ceil(seen.bottom() * d) + 2)
         if right > left and bottom > top:
-            source = QRectF(left, top, right - left, bottom - top)
-            painter.drawImage(QRectF(left / d, top / d, (right - left) / d, (bottom - top) / d), image, source)
+            b = LAYER_BLOCK
+            rects = _block_rects(self.blocks, self.cols, left // b, top // b, min(self.cols, math.ceil(right / b)),
+                                 min(self.rows, math.ceil(bottom / b)))
+            if len(rects) > BLOCK_RECTS or _area(rects) * b * b > BLOCK_SHARE * (right - left) * (bottom - top):
+                source = QRectF(left, top, right - left, bottom - top)
+                painter.drawImage(QRectF(left / d, top / d, (right - left) / d, (bottom - top) / d), image, source)
+            else:
+                self._draw_blocks(painter, image, rects)
         painter.restore()
+
+    def _draw_blocks(self, painter: QPainter, image: QImage, rects) -> None:
+        d, b = self.dpr, LAYER_BLOCK
+        device = painter.deviceTransform()          # layer (logical px) -> screen pixels
+        to_logical = device.inverted()[0]
+        sx, sy, ox, oy = device.m11() / d, device.m22() / d, device.dx(), device.dy()   # layer px -> screen px
+        for x0, y0, x1, y1 in rects:
+            left, top = round(x0 * b * sx + ox), round(y0 * b * sy + oy)
+            right, bottom = round(x1 * b * sx + ox), round(y1 * b * sy + oy)
+            if right <= left or bottom <= top:
+                continue
+            sl, st = max(0, x0 * b - 3), max(0, y0 * b - 3)
+            sr, sb = min(image.width(), x1 * b + 3), min(image.height(), y1 * b + 3)
+            painter.save()
+            painter.setClipRect(to_logical.mapRect(QRectF(left, top, right - left, bottom - top)),
+                                Qt.ClipOperation.IntersectClip)
+            painter.drawImage(QRectF(sl / d, st / d, (sr - sl) / d, (sb - st) / d), image,
+                              QRectF(sl, st, sr - sl, sb - st))
+            painter.restore()
 
 
 class RouteItem(QGraphicsItem):
@@ -383,9 +575,11 @@ class RouteItem(QGraphicsItem):
     and the rest of the old route since the last whole piece (old flight paths too: their dashes stand still, only
     the trail's move). When the camera nears the layer's edge or zooms, a new layer is drawn in steps while the old
     one serves on, scaled, and takes over once complete. Far out (flights between zones) a layer of the whole map
-    serves. In the window (idle) the steps are drawn between frames (work), a frame draws ahead only when the camera
-    is about to run past the shown layer; elsewhere (the video export, tests) a few pieces per frame (LAYER_BUDGET).
-    Python's lock is held through every Qt drawing call, so a thread would not help; the time between frames does.
+    serves. In the window (idle) the next layer is made and drawn whole on a worker thread (Qt lets go of Python's
+    lock while it draws, 2026-11-14: a frame no longer waits for the copy and clearing of 4K-sized pictures), while
+    the shown one serves on without growing (the newest old lines are drawn directly meanwhile), and is swapped in
+    once done; prepared layers and the whole map's are still drawn between frames (work). Elsewhere (the video
+    export, tests) a few pieces per frame (LAYER_BUDGET), as before.
 
     Layers for views coming soon (a teleport's or voyage's pull-back and destination, prepare) are drawn ahead. While
     the camera zooms too fast for a layer of its own, the shown one serves much smaller and covering only part of
@@ -423,6 +617,8 @@ class RouteItem(QGraphicsItem):
         self.phase = 0.0
         self.layer: _OldLayer | None = None          # the one shown
         self.next_layer: tuple[_OldLayer, list[int]] | None = None   # one being drawn, and how far it goes
+        self.job: Future | None = None               # ... by the worker thread (in the window)
+        self.job_source: _OldLayer | None = None     # ... copying from this one, which meanwhile does not grow
         self.world_layer: _OldLayer | None = None    # the whole map, far out (zooming fast on a flight)
         self.last_scale: float | None = None
         self.last_center: QPointF | None = None
@@ -487,6 +683,15 @@ class RouteItem(QGraphicsItem):
             pen.setJoinStyle(Qt.PenJoinStyle.BevelJoin)
             if taxi:
                 pen.setDashPattern(list(DASH))
+            self._pens[key] = pen
+        return self._pens[key]
+
+    def _layer_outline_pen(self) -> QPen:
+        """The old route's outline pen on a layer: black (a layer's outlines always drew black)."""
+        key = "layer-outline"
+        if key not in self._pens:
+            pen = QPen(self._old_pen(OUTLINE, True))
+            pen.setColor(QColor(0, 0, 0, pen.color().alpha()))
             self._pens[key] = pen
         return self._pens[key]
 
@@ -577,6 +782,7 @@ class RouteItem(QGraphicsItem):
             layer.asked = list(upto)
             return True
         clock = time.perf_counter()
+        layer.ready()
         painters = [QPainter(layer.outline), QPainter(layer.lines)]
         for p in painters:
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -590,10 +796,14 @@ class RouteItem(QGraphicsItem):
             while i < len(pieces) and pieces[i][1] <= whole:
                 first, last, color, box = pieces[i]
                 i += 1
+                if layer.cancelled:
+                    finished = False
+                    break
                 if last <= done or not layer.cull.intersects(box) or layer.keep.contains(box):
                     continue
                 line = self._points(k, i - 1, layer.scale)
-                painters[0].setPen(self._old_pen(color, True))
+                layer.mark(box)
+                painters[0].setPen(self._layer_outline_pen())
                 painters[0].drawPolyline(line)
                 painters[1].setPen(self._old_pen(color, False, self.segs[k][2]))
                 painters[1].drawPolyline(line)
@@ -680,7 +890,7 @@ class RouteItem(QGraphicsItem):
             if time.perf_counter() >= deadline or not self._grow(layer, firsts, deadline - time.perf_counter()):
                 return
             layer.used = self.frame
-        if self.next_layer is not None and time.perf_counter() < deadline:
+        if self.next_layer is not None and self.job is None and time.perf_counter() < deadline:
             new, target = self.next_layer
             if not self._build(new, target, deadline - time.perf_counter()):
                 return
@@ -699,6 +909,35 @@ class RouteItem(QGraphicsItem):
         self.spare.append(layer)
         self.spare.sort(key=lambda s: -s.used)
         del self.spare[SPARE_LAYERS:]
+
+    def release(self) -> None:
+        """Lets go of all its layers, and of the pictures kept for next ones (the window closes)."""
+        self._drop_next()
+        self.layer = self.world_layer = self.fallback = None
+        self.spare, self.prepared = [], []
+        release_pictures()
+
+    def _drop_next(self) -> None:
+        """Gives up the next layer (the camera went on); its worker, if drawing it, stops."""
+        if self.next_layer is not None:
+            self.next_layer[0].cancelled = True
+        self.next_layer, self.job, self.job_source = None, None, None
+
+    def _start_next(self, new: _OldLayer, target: list[int], source: _OldLayer | None) -> None:
+        """Hands the next layer to the worker thread, to be drawn whole (in the window)."""
+        self.job = _route_builder().submit(self._build, new, target)
+        self.job_source = source
+
+    def _job_result(self, wait: bool = False) -> bool | None:
+        """The worker's next layer: True once drawn, None while it still draws (wait: until it is done)."""
+        if self.job is None or (not wait and not self.job.done()):
+            return None
+        try:
+            done = bool(self.job.result())
+        except Exception:                           # (never leave the window without a route)
+            done = False
+        self.job, self.job_source = None, None
+        return done
 
     def _old_layer(self, painter: QPainter, firsts: list[int]) -> tuple[_OldLayer | None, QRectF | None]:
         """(the old route's layer grown up to firsts, per segment the point where the trail begins; the view in
@@ -778,14 +1017,15 @@ class RouteItem(QGraphicsItem):
         self.fallback = None
         layer = self.layer
         if layer is not None and went_back(layer):
-            self.layer = layer = self.next_layer = None
+            self._drop_next()
+            self.layer = layer = None
         self.spare = [s for s in self.spare if not went_back(s) and self.frame - s.used <= SPARE_FRAMES]
         self.prepared = [p for p in self.prepared if not went_back(p)
                          and (p.asked is None or self.frame - p.used <= PREPARED_FRAMES)]
         ready = [p for p in self.prepared if p.asked is not None]
         if self.next_layer is not None and (went_back(self.next_layer[0])
                                             or not fits(self.next_layer[0], LAYER_ZOOM ** 2)):
-            self.next_layer = None                  # the camera went on before it was done: started anew
+            self._drop_next()                       # the camera went on before it was done: started anew
         if layer is not None and not serves(layer):
             self._shelve(layer)
             self.layer = layer = None               # moved or zoomed past it
@@ -818,7 +1058,11 @@ class RouteItem(QGraphicsItem):
         elif layer is None and not rushing:
             if self.next_layer is not None:         # one half drawn: finished now
                 layer, target = self.next_layer
-                self._build(layer, target)
+                if self.job is not None:
+                    if not self._job_result(wait=True):
+                        layer = fresh()
+                else:
+                    self._build(layer, target)
                 self.next_layer = None
             else:
                 layer = fresh()                     # drawn at once: it costs about what one direct frame does
@@ -838,8 +1082,18 @@ class RouteItem(QGraphicsItem):
                      and not layer.coarse)
             new = _OldLayer.moved(layer, transform.inverted()[0].mapRect(area)) if moved else fresh()
             self.next_layer = (new, list(firsts))
+            if self.idle:
+                self._start_next(new, list(firsts), layer if moved else None)
         hurry = layer is world or left < LAYER_RUNWAY or not fits(layer, LAYER_ZOOM ** 2)
-        if self.next_layer is not None and (hurry or not self.idle):
+        finished = self._job_result() if self.next_layer is not None else None
+        if finished is not None:                    # the worker's next layer: swapped in once drawn
+            new, _ = self.next_layer
+            self.next_layer = None
+            if finished:
+                if layer is self.layer:
+                    self._shelve(layer)
+                self.layer = layer = new
+        elif self.next_layer is not None and self.job is None and (hurry or not self.idle):
             new, target = self.next_layer
             if self._build(new, target, LAYER_HURRY if hurry else LAYER_BUDGET):
                 self.next_layer = None
@@ -852,7 +1106,8 @@ class RouteItem(QGraphicsItem):
                     if not self._grow(grown, firsts, LAYER_BUDGET):
                         break
                     grown.used = self.frame
-        self._grow(layer, firsts)
+        if not (self.job is not None and layer is self.job_source):
+            self._grow(layer, firsts)               # (the worker copies from it: its newest lines drawn directly)
         if not layer.scene_rect.contains(visible):
             # The camera ran past it before the next one was ready, or zooms out too fast: the rest of the view
             # comes from a coarser layer, or is drawn directly (far cheaper than a whole layer at once), in strips
@@ -1733,6 +1988,10 @@ class _TimedOverlay(_Overlay):
         return clamp(self.age / fade_in) * clamp((self.life - self.age) / fade_out)
 
 
+VIGNETTE_CLEAR = 0.24      # half the side (share of the window) of the vignette's clear middle: its gradient is
+                           # clear inside 0.5 x 1.42 of the half-diagonal, a square of +-0.50 (kept inside that)
+
+
 class CinemaFrame(_Overlay):
     """Vignette over the map and letterbox bars that slide in when the replay starts."""
 
@@ -1779,8 +2038,17 @@ class CinemaFrame(_Overlay):
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         w, h = self.width(), self.height()
-        painter.drawPixmap(0, 0, self._vignette_picture(w, h, painter.device().devicePixelRatioF()))
         bar = self.bar()
+        # The vignette only where it darkens: between the bars, outside its clear middle (inside half its radius,
+        # VIGNETTE_CLEAR a side). Blending all of a 4K screen's pixels each frame cost several milliseconds.
+        vignette = self._vignette_picture(w, h, painter.device().devicePixelRatioF())
+        d = vignette.devicePixelRatioF()
+        cl, cr = round(w * (0.5 - VIGNETTE_CLEAR)), round(w * (0.5 + VIGNETTE_CLEAR))
+        ct, cb = max(bar, round(h * (0.5 - VIGNETTE_CLEAR))), min(h - bar, round(h * (0.5 + VIGNETTE_CLEAR)))
+        for x0, y0, x1, y1 in ((0, bar, w, ct), (0, cb, w, h - bar), (0, ct, cl, cb), (cr, ct, w, cb)):
+            if x1 > x0 and y1 > y0:
+                painter.drawPixmap(QRectF(x0, y0, x1 - x0, y1 - y0), vignette,
+                                   QRectF(x0 * d, y0 * d, (x1 - x0) * d, (y1 - y0) * d))
         if bar > 0:
             painter.fillRect(0, 0, w, bar, QColor("black"))
             painter.fillRect(0, h - bar, w, bar, QColor("black"))
@@ -2370,6 +2638,9 @@ SIDE_STACK = 5             # pictures a column shows at once
 SIDE_STEP_DOWN = 0.16      # each one further under peeks out this much lower (share of its paper's height) ...
 SIDE_STEP_IN = 0.05        # ... this much further in (share of its width) ...
 SIDE_STEP_SCALE = 0.04     # ... and this much smaller
+SIDE_SETTLED = SIDE_FLY * 0.8 + 1.2   # age from which a card stands still (its banner dropped in, a ribbon's light
+                           # passed) ...
+SIDE_SETTLE = 0.004        # ... once its depth is this close to its slot (it is then set to it)
 LEFT, RIGHT = 0, 1         # the columns
 
 
@@ -2392,7 +2663,12 @@ class SideShots(_Overlay):
     other one than the picture before), under a small achievement banner. The ones before in that column go
     under it (their banners fade away), each a little lower, further in and smaller so its strip peeks out; past
     SIDE_STACK the oldest falls off, and each picture fades out SIDE_LIFE seconds after it came. hit() finds the
-    picture under the mouse (a click shows it large)."""
+    picture under the mouse (a click shows it large).
+
+    A card standing still (most of its life) is drawn once, tilted, into a picture placed on whole screen pixels each
+    frame (fading out, at its opacity): drawing its paper, photo, shade and banner tilted every frame cost 11-16 ms
+    at 4K. Moving (flying in, going under a newer one, its banner dropping in) it is drawn each frame, its paper and
+    photo as one picture. (The picture no longer zooms slowly while it stands: the user's choice, 2026-11-15.)"""
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -2425,6 +2701,8 @@ class SideShots(_Overlay):
         for card in self.cards:
             card.age += dt
             card.depth += (card.slot - card.depth) * k
+            if abs(card.depth - card.slot) < SIDE_SETTLE:
+                card.depth = float(card.slot)      # (settled: it stands still)
         self.cards = [c for c in self.cards if not self._gone(c)]
         if not self.cards:
             self.hide()
@@ -2531,6 +2809,9 @@ class SideShots(_Overlay):
             self._paint_card(painter, card)
         painter.end()
 
+    def _settled(self, card: _Card) -> bool:
+        return card.age >= SIDE_SETTLED and card.depth == card.slot and card.slot < SIDE_STACK
+
     def _paint_card(self, painter: QPainter, card: _Card) -> None:
         age = card.age
         if age < SIDE_FLASH:                                         # where it was taken
@@ -2545,17 +2826,29 @@ class SideShots(_Overlay):
                    * (1 - clamp(card.depth - (SIDE_STACK - 1))))
         if opacity <= 0:
             return
-        paper, photo, banner, center, scale, tilt = self.layout(card)
+        dpr = painter.device().devicePixelRatioF()
+        if self._settled(card):
+            picture, at = self._still(card, dpr)
+            painter.save()
+            painter.setOpacity(opacity)
+            painter.drawPixmap(at, picture)
+            painter.restore()
+            return
         painter.save()
+        self._draw_card(painter, card, dpr, opacity)
+        painter.restore()
+
+    def _draw_card(self, painter: QPainter, card: _Card, dpr: float, opacity: float) -> None:
+        """The card as it is now, where the layout puts it."""
+        age = card.age
+        paper, photo, banner, center, scale, tilt = self.layout(card)
         painter.translate(center)
         painter.rotate(tilt)
         painter.scale(scale, scale)
         painter.setOpacity(opacity)
-        dpr = painter.device().devicePixelRatioF()
-        # The paper with its shadow and caption, then the picture (it zooms slowly while it stands).
-        self._blit(painter, self._drawn(card, "paper", paper, dpr,
-                                        lambda p: draw_paper(p, paper, photo, card.cue)), paper)
-        draw_photo(painter, photo, card.pixmap, 1.0 + 0.05 * clamp(age / SIDE_LIFE))
+        # The paper with its shadow and caption, and the picture on it: drawn once, as one.
+        self._blit(painter, self._drawn(card, "body", paper, dpr, lambda p: (
+            draw_paper(p, paper, photo, card.cue), draw_photo(p, photo, card.pixmap))), paper)
         if card.depth > 0.02:                                        # under newer ones: in their shade
             shade = 60 * min(1.0, card.depth) + 18 * max(0.0, card.depth - 1)
             painter.fillRect(paper, QColor(0, 0, 0, int(min(140.0, shade))))
@@ -2570,7 +2863,32 @@ class SideShots(_Overlay):
             else:
                 self._blit(painter, self._drawn(card, "banner", shown, dpr,
                                                 lambda p, r=shown: draw_shot_banner(p, r, card.cue)), shown)
-        painter.restore()
+
+    def _still(self, card: _Card, dpr: float) -> tuple[QPixmap, QPointF]:
+        """The settled card drawn once, tilted, into a picture, and where it goes (on whole device pixels)."""
+        key = (card.slot, self.width(), self.height(), dpr, self.picture().getRect())
+        kept = card.drawn.get("still")
+        if kept is not None and kept[0] == key:
+            return kept[1], kept[2]
+        paper, _, banner, center, scale, tilt = self.layout(card)
+        room = max(24.0, paper.height() * 0.6)                       # (the body's shadow, as _drawn)
+        bounds = paper.adjusted(-room, -room, room, room).united(banner.adjusted(-room, -room, room, room))
+        place = QTransform().translate(center.x(), center.y()).rotate(tilt).scale(scale, scale)
+        r = place.mapRect(bounds)
+        left, top = math.floor(r.left() * dpr), math.floor(r.top() * dpr)
+        width, height = math.ceil(r.right() * dpr) - left, math.ceil(r.bottom() * dpr) - top
+        picture = QPixmap(max(1, width), max(1, height))
+        picture.setDevicePixelRatio(dpr)
+        picture.fill(Qt.GlobalColor.transparent)
+        p = QPainter(picture)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.translate(-left / dpr, -top / dpr)
+        self._draw_card(p, card, dpr, 1.0)
+        p.end()
+        at = QPointF(left / dpr, top / dpr)
+        card.drawn["still"] = (key, picture, at)
+        return picture, at
 
     @staticmethod
     def _drawn(card: _Card, part: str, rect: QRectF, dpr: float, paint) -> tuple[QPixmap, QRectF]:

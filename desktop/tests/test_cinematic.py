@@ -733,39 +733,147 @@ def test_old_flight_paths_are_cached_on_the_layer(app):
     view.close()
 
 
-def test_old_route_layer_blits_only_what_is_on_screen(app):
-    """The layer reaches past the view; drawing only its visible part looks exactly like drawing all of it."""
+def test_old_route_layer_blits_only_what_is_on_screen(app, monkeypatch):
+    """The layer reaches past the view, and the route covers little of it; drawing only its visible part, and of
+    that only the blocks marked as drawn on, looks exactly like drawing all of it (also on a 1.5x screen, a little
+    zoomed since it was drawn, where the blocks' edges fall between pixels)."""
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QTransform
+
+    from forever_chronicle.ui import cinematic_fx
+    from forever_chronicle.ui.cinematic_fx import _OldLayer
+
+    monkeypatch.setattr(cinematic_fx, "LAYER_BLOCK", 16)   # (the view here is small)
+    blocks = []
+    real = _OldLayer._draw_blocks
+    monkeypatch.setattr(_OldLayer, "_draw_blocks", lambda self, p, image, rects: (blocks.append(rects),
+                                                                                    real(self, p, image, rects)))
+    view = QTransform.fromScale(2.0, 2.0) * QTransform.fromTranslate(-150, -80)
+    for dpr in (1.0, 1.5):
+        layer = _OldLayer(view, QRectF(-100, -60, 600, 360), dpr, 1)
+        layer.ready()
+        p = QPainter(layer.lines)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setTransform(layer.to_layer)
+        shapes = [(QRectF(60, 30, 40, 9), QColor(200, 120, 40, 160)), (QRectF(120, 70, 3, 50), QColor(40, 200, 90)),
+                  (QRectF(131.3, 64.1, 33.3, 12.6), QColor(90, 60, 230, 200))]   # touching blocks, edges between pixels
+        for rect, color in shapes:
+            p.fillRect(rect, color)
+            layer.mark(rect)
+        p.end()
+
+        def render(clipped: bool) -> QImage:
+            image = QImage(round(400 * dpr), round(240 * dpr), QImage.Format.Format_ARGB32_Premultiplied)
+            image.setDevicePixelRatio(dpr)
+            image.fill(0)
+            painter = QPainter(image)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            painter.setWorldTransform(view * QTransform.fromScale(1.07, 1.07))   # a little zoomed since it was drawn
+            if clipped:
+                layer.draw(painter, layer.lines)
+            else:
+                painter.setWorldTransform(layer.from_layer * painter.worldTransform())
+                painter.drawImage(0, 0, layer.lines)
+            painter.end()
+            return image
+
+        a, b = render(True), render(False)
+        assert blocks and len(blocks[-1]) >= 2, "only the marked blocks are blended"
+        worst = max(abs(qa - qb) for y in range(0, a.height()) for x in range(0, a.width(), 2)
+                    for qa, qb in zip(QColor.fromRgba(a.pixel(x, y)).getRgb(), QColor.fromRgba(b.pixel(x, y)).getRgb()))
+        assert worst <= 2, f"the same picture (dpr {dpr})"
+
+
+def test_a_moved_layer_takes_its_source_blocks_along(app):
+    """A layer copied from another, moved by whole pixels, marks the blocks the copied route reaches."""
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QTransform
+
+    from forever_chronicle.ui.cinematic_fx import LAYER_BLOCK, _OldLayer
+
+    source = _OldLayer(QTransform.fromScale(2.0, 2.0), QRectF(0, 0, 800, 600), 1.0, 1)
+    source.ready()
+    source.mark(QRectF(100, 100, 2, 2))               # px 200..204 (+8 around): block (3, 3), px 192..255
+    moved = _OldLayer.moved(source, QRectF(70, 20, 400, 300))
+    moved.ready()
+    moved.take_source()
+    marked = {(i % moved.cols, i // moved.cols) for i, v in enumerate(moved.blocks) if v}
+    # Moved 140 px left and 40 up, that block lands on px 52..115 and 152..215: two blocks each way.
+    assert LAYER_BLOCK == 64 and marked == {(0, 2), (1, 2), (0, 3), (1, 3)}, marked
+
+
+def _layer_with_shapes(dpr=1.0):
     from PySide6.QtCore import QRectF
     from PySide6.QtGui import QTransform
 
     from forever_chronicle.ui.cinematic_fx import _OldLayer
 
-    view = QTransform.fromScale(2.0, 2.0) * QTransform.fromTranslate(-150, -80)
-    layer = _OldLayer(view, QRectF(-100, -60, 600, 360), 1.0, 1)
-    p = QPainter(layer.lines)
-    p.setTransform(layer.to_layer)
-    p.fillRect(QRectF(60, 30, 180, 120), QColor(200, 120, 40, 160))
-    p.fillRect(QRectF(120, 70, 30, 20), QColor(40, 200, 90, 255))
-    p.end()
+    layer = _OldLayer(QTransform.fromScale(2.0, 2.0), QRectF(0, 0, 640, 384), dpr, 1)
+    layer.ready()
+    for image in (layer.outline, layer.lines):
+        p = QPainter(image)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setTransform(layer.to_layer)
+        for rect, color in ((QRectF(20, 20, 30, 4), QColor(200, 120, 40, 160)),
+                            (QRectF(150.3, 90.6, 9.1, 60.2), QColor(40, 200, 90, 230)),
+                            (QRectF(280, 170, 30, 15), QColor(90, 60, 230, 200))):
+            p.fillRect(rect, color)
+            layer.mark(rect)
+        p.end()
+    return layer
 
-    def render(clipped: bool) -> QImage:
-        image = QImage(400, 240, QImage.Format.Format_ARGB32_Premultiplied)
-        image.fill(0)
-        painter = QPainter(image)
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        painter.setWorldTransform(view * QTransform.fromScale(1.07, 1.07))   # a little zoomed since it was drawn
-        if clipped:
-            layer.draw(painter, layer.lines)
-        else:
-            painter.setWorldTransform(layer.from_layer * painter.worldTransform())
-            painter.drawImage(0, 0, layer.lines)
-        painter.end()
-        return image
 
-    a, b = render(True), render(False)
-    worst = max(abs(qa - qb) for y in range(0, 240, 3) for x in range(0, 400, 3)
-                for qa, qb in zip(QColor(a.pixel(x, y)).getRgb(), QColor(b.pixel(x, y)).getRgb()))
-    assert worst <= 2, "the same picture"
+def _pixels(image):
+    return bytes(image.constBits())[:image.sizeInBytes()]
+
+
+def test_a_let_go_layers_pictures_serve_the_next_one_cleared(app):
+    """Making, clearing and freeing 4K-sized pictures stalled the window: a let-go layer's pictures serve the next
+    layer of their size, with the blocks drawn on them cleared, so they are as clear as new ones."""
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QTransform
+
+    from forever_chronicle.ui import cinematic_fx
+
+    cinematic_fx.release_pictures()
+    layer = _layer_with_shapes()
+    assert set(_pixels(layer.lines)) != {0}
+    del layer                                          # let go: its pictures are kept
+    assert len(cinematic_fx._pool) == 1
+    nxt = cinematic_fx._OldLayer(QTransform.fromScale(2.0, 2.0), QRectF(0, 0, 640, 384), 1.0, 1)
+    nxt.ready()
+    assert cinematic_fx._pool == [], "taken from the pool"
+    assert set(_pixels(nxt.lines)) == {0} and set(_pixels(nxt.outline)) == {0}, "cleared"
+    del nxt
+    cinematic_fx.release_pictures()
+
+
+def test_a_moved_layer_copies_only_the_blocks_drawn_on(app):
+    """Copying only its source's blocks drawn on gives the same pictures as copying all of it (the rest is clear),
+    also when the moved layer's pictures were another layer's before."""
+    from PySide6.QtCore import QPointF, QRectF
+
+    from forever_chronicle.ui import cinematic_fx
+    from forever_chronicle.ui.cinematic_fx import _OldLayer
+
+    for dpr in (1.0, 1.5):
+        cinematic_fx.release_pictures()
+        junk = _layer_with_shapes(dpr)                 # its pictures (drawn on) serve the moved layer below
+        source = _layer_with_shapes(dpr)
+        del junk
+        moved = _OldLayer.moved(source, QRectF(70, 20, 320, 192))
+        moved.take_source()
+        for mine, theirs in ((moved.lines, source.lines), (moved.outline, source.outline)):
+            whole = QImage(mine.size(), QImage.Format.Format_ARGB32_Premultiplied)
+            whole.fill(0)
+            whole.setDevicePixelRatio(dpr)
+            p = QPainter(whole)
+            p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+            p.drawImage(QPointF(-moved.shift[0] / dpr, -moved.shift[1] / dpr), theirs)
+            p.end()
+            assert _pixels(mine) == _pixels(whole), f"the same as copying all (dpr {dpr})"
+    cinematic_fx.release_pictures()
 
 
 def _walk_route(segments=6, steps=700, seed=3):
@@ -905,11 +1013,9 @@ def test_camera_running_past_the_layer_draws_the_rest_directly(app, monkeypatch)
     view.close()
 
 
-def test_route_layers_are_drawn_between_frames(app):
-    """With the window's time between frames (idle), a frame only draws ahead when it must: the next layer is drawn
-    by work() until the deadline, and takes over from there."""
-    import time
-
+def test_route_layers_are_drawn_on_the_worker_thread(app):
+    """In the window (idle) the next layer is made and drawn whole on the route's worker thread while the shown one
+    serves; the next frame after it is done swaps it in. A frame never draws it."""
     item = _walk_route()
     item.idle = True
     painted = []
@@ -921,15 +1027,62 @@ def test_route_layers_are_drawn_between_frames(app):
     first = item.layer
     _look(view, scale * 1.15, center)       # zoomed past LAYER_ZOOM (a jump: too fast to begin a layer) ...
     _look(view, scale * 1.15, center)       # ... held: the next one is begun, the shown one still serves
-    assert item.layer is first and item.next_layer is not None
+    assert item.layer is first and item.next_layer is not None and item.job is not None
     new = item.next_layer[0]
-    assert new.asked is None, "not drawn within the frame"
-    item.work(time.perf_counter() - 1)
-    assert item.next_layer is not None, "no time left: nothing drawn"
-    item.work(time.perf_counter() + 5)
-    assert item.next_layer is None and item.layer is new, "drawn between frames, it takes over"
+    assert item.job.result(timeout=20), "drawn whole by the worker"
+    assert new.asked is not None and new.lines is not None
+    _look(view, scale * 1.15, center)
+    assert item.next_layer is None and item.layer is new, "the next frame swaps it in"
     assert first in item.spare, "the old one is kept a while"
     view.close()
+
+
+def test_a_dropped_next_layer_stops_its_worker(app):
+    """The camera going on before the worker is done drops the next layer; the worker stops drawing it."""
+    item = _walk_route()
+    item.idle = True
+    view = _route_view(item)
+    center, scale = QPointF(500, 340), 20.0
+    _look(view, scale, center)
+    _look(view, scale * 1.15, center)
+    _look(view, scale * 1.15, center)
+    new = item.next_layer[0]
+    item._drop_next()
+    assert new.cancelled and item.next_layer is None and item.job is None
+    view.close()
+
+
+def test_worker_drawn_layers_look_like_the_route_drawn_directly(app):
+    """Panning at full speed with the worker drawing the layers (moved ones copied from the shown layer, which does
+    not grow meanwhile): nothing is drawn twice or left out. A layer drawn at a fraction of a pixel's offset is a
+    little softer than lines drawn directly, so the worker's picture is held to the steps' (as in the export)."""
+    def off_from_direct(idle: bool) -> tuple[int, int]:
+        item = _walk_route()
+        item.idle = idle
+        view = _route_view(item)
+        center, scale = QPointF(500, 340), 20.0
+        _look(view, scale, center)
+        swapped = 0
+        for i in range(40):
+            center = QPointF(center.x() + 800 * 0.03 / scale, center.y() + 500 * 0.015 / scale)
+            if item.job is not None:
+                item.job.result(timeout=20)
+            before = item.layer
+            picture = _look(view, scale, center)
+            swapped += item.layer is not before
+        view.close()
+        plain = _walk_route()
+        plain._old_layer = lambda painter, firsts: (None, None)       # everything drawn directly
+        reference = _look(_route_view(plain), scale, center)
+        off = sum(1 for y in range(0, picture.height(), 2) for x in range(0, picture.width(), 2)
+                  if max(abs(a - b) for a, b in zip(QColor(picture.pixel(x, y)).getRgb(),
+                                                     QColor(reference.pixel(x, y)).getRgb())) > 48)
+        return off, swapped
+
+    worker, swapped = off_from_direct(True)
+    steps, _ = off_from_direct(False)
+    assert swapped >= 2, "the worker's layers took over as the camera went on"
+    assert worker <= steps * 1.2 + 20, f"{worker} pixels off with the worker, {steps} with the steps"
 
 
 def test_prepared_layers_fill_in_while_the_camera_rushes_out(app):
