@@ -18,8 +18,9 @@ then turn "Unreleased" into the uploaded version and date.
 - Cinema: a detailed world map from the game's own minimap, at every zoom: real forests, rocks, roads and
   buildings instead of the stretched painted map up close. Lakes, rivers and coasts follow the game's real water:
   the sea is light at the shore, deeper farther out and blends softly into the old parchment sea, with no brown
-  smear along the coasts and no land faded into the water. The map comes with the app (about 65 MB more to
-  download).
+  smear along the coasts and no land faded into the water. Places the game's minimap never finished (flat, blocky
+  ground, e.g. between Stranglethorn and Deadwind Pass) borrow real ground from nearby. The map comes with the app
+  (about 65 MB more to download).
 - Cinema runs much faster on large (4K) screens, also late in a long journey: the old route, the side
   screenshots and the map now cost a fraction of what they did.
 - Cinema draws the map with the graphics card: the replay can run at up to 60 frames a second instead of 30, the

@@ -26,9 +26,17 @@ at the time: older entries may describe things that changed or were removed late
   tile, and a tile whose deep water the minimap draws darker than its shallows showed its sea floor as dark land in
   a tile-sized square; the minimap's shallow-water lightening showed neighbouring tiles' differently drawn sea as
   squares too. Now well inside the liquid cells it is water whatever its colour (their bitmaps leave islands out:
-  checked on Tirisfal's lake islands), and only lakes get the lightening. Left as the game draws it: flat sand or
-  brown blocks (one map chunk each) where the minimap was never finished, e.g. the rim between Stranglethorn and
-  Deadwind Pass.
+  checked on Tirisfal's lake islands), and only lakes get the lightening.
+- Unfinished minimap ground (the user: "blend away the flat blocks on the Deadwind rim"): map chunks drawn in one flat
+  colour with only hill shading, in stair-edged blocks (Deadwind rim, Feralas, south of Alterac's snow, the
+  Plaguelands' north-east). Told by the chunk's colour spread (< 5, grown into neighbours < 8; real ground 14+). A
+  first try filled them with the surrounding land's colour: murky smears with rings, worse than before (shown to the
+  user). Now each such chunk borrows the texture of a real chunk of about its colour nearby (the flat colour is the
+  ground's base colour): a bank of ~118k real chunks (fine detail > 3, not next to a flat chunk: stair edges between
+  two flat colours have a wide spread and drew maze lines), the choice by colour + distance, one of the 16 best by
+  place; 64-px patches over 32-px chunks, taken up to 16 px off the donor's grid (lined up, a dot grid showed),
+  overlapping softly, keeping the block's own hill shading; neighbours' patches near a tile's edges agree. Some
+  small blocks stay undetected.
 - 4K performance (the user's screen, 2560×1440 at 150%), measured on screen: map one opaque picture per cell;
   vignette only where it darkens; the view masked under the letterbox bars; route layers in premultiplied ARGB
   (an Alpha8 layer drawn scaled converted every frame); the next route layer drawn on a worker thread; settled

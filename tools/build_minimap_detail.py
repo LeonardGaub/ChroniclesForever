@@ -97,6 +97,29 @@ SHALLOW_LIFT = 0.14         # ... at most
 SHORE_DARK = 0.22           # the water is this much darker right at the shore (a coast line, as the painted map's) ...
 SHORE_WIDTH = 0.35          # ... fading out over this many world units
 DATA_FADE = 3.0             # the painted map takes over within this many world units of the last map tile
+# Ground the minimap never finished (2026-11-15): map chunks (32 of its pixels, 0.75 world units) drawn in one flat
+# colour with only the hills' shading, in blocks with stair-step edges (the rim between Stranglethorn and Deadwind
+# Pass, Feralas, south of Alterac's snow, the Plaguelands' north-east). Told by the chunk's colour spread (real ground,
+# even smooth, is 14 and more): below FLAT_SD, and next to those below FLAT_GROW. Each such chunk borrows the texture
+# of a real chunk (fine detail above BANK_DETAIL, not next to an unfinished one: the stair edges between two flat
+# colours have a wide spread but drew lines) of about its colour nearby: the flat colour is the ground's own, so it
+# tells what grows there. Chosen by colour distance plus DONOR_DIST per world unit away, within DONOR_REACH world units
+# (anywhere when too few are), one of the DONOR_CHOICES best by the chunk's place (so it is the same in every picture
+# and the blocks are no single repeated patch); its colour pulled toward the flat colour by DONOR_TINT; the patches
+# overlap by BORROW_OVERLAP pixels, taken off the donors' chunk grid (BORROW_JITTER), and keep the block's own hills' shading (BORROW_RELIEF, at most BORROW_SHADE).
+# Blending in only the colour of the land around made murky smears of forest, rock and snow.
+FLAT_SD = 5.0
+FLAT_GROW = 8.0
+BANK_DETAIL = 3.0           # a donor's fine detail (mean brightness off its 1.5-px blur; flat ground 1-2, real 4-8)
+DONOR_DIST = 1.0
+DONOR_REACH = 64.0
+DONOR_CHOICES = 16
+DONOR_TINT = 0.6
+BORROW_OVERLAP = 16
+BORROW_JITTER = 16           # minimap pixels a patch is taken off its donor chunk's grid (lined up, it showed)
+BORROW_RELIEF = (2.0, 20.0)  # minimap pixels: the shading is the fine brightness against the broad one
+BORROW_SHADE = 0.15
+ANALYSED = 300               # analysed minimap tiles kept
 
 
 def lua_tables(text: str) -> dict[int, dict[int, int]]:
@@ -192,21 +215,49 @@ def liquid_cells(adt: bytes) -> np.ndarray:
     return wet, sea
 
 
+def unfinished(spread: np.ndarray, dry: np.ndarray) -> np.ndarray:
+    """Which chunks (16 x 16) of a minimap tile were never finished: its land chunks of one flat colour (FLAT_SD), and
+    next to those the nearly flat ones (FLAT_GROW)."""
+    flat = dry & (spread < FLAT_SD)
+    may = dry & (spread < FLAT_GROW)
+    for _ in range(2):
+        grown = flat.copy()
+        grown[1:] |= flat[:-1]
+        grown[:-1] |= flat[1:]
+        grown[:, 1:] |= flat[:, :-1]
+        grown[:, :-1] |= flat[:, 1:]
+        flat = grown & may
+    return flat
+
+
+def taper(size: int, edge: int) -> np.ndarray:
+    """A patch's weight: 1 within, falling smoothly to 0 over edge pixels at every side."""
+    ramp = np.minimum(1, np.minimum(np.arange(size) + 0.5, size - np.arange(size) - 0.5) / edge)
+    ramp = 0.5 - 0.5 * np.cos(np.pi * ramp)
+    return np.outer(ramp, ramp).astype(np.float32)
+
+
 class Minimap:
-    """For any rectangle of the world: the minimap's colour (tinted), where its land shows, where its water is (drawn
-    anew, see Water), how shallow that water looks, and where the game has map data at all."""
+    """For any rectangle of the world: the minimap's colour (tinted, its unfinished blocks given borrowed texture),
+    where its land shows, where its water is (drawn anew, see Water), how shallow that water looks, and where the game
+    has map data at all."""
 
     def __init__(self, storage, sources, masks, zone_at, zone_tones):
         self.storage, self.sources, self.masks = storage, sources, masks
         self.zone_at, self.zone_tones = zone_at, zone_tones
         self.cache: OrderedDict[int, tuple] = OrderedDict()
+        self.analysed: OrderedDict[int, dict] = OrderedDict()
+        self.bank: dict | None = None           # the real chunks to borrow from (World fills it)
+        self.donors: dict[tuple, tuple] = {}
 
-    def _source(self, fid: int, root: int) -> tuple:
-        """A minimap tile tinted, where it is land, where water, where that water is the sea, and how shallow it
-        looks (each L)."""
-        if fid in self.cache:
-            self.cache.move_to_end(fid)
-            return self.cache[fid]
+    def analyse(self, source) -> dict:
+        """A minimap tile as the game draws it: its pixels, where it is land, water, sea, how shallow its water looks
+        (each 512 x 512, 0..255), whether the game has map data there, and per chunk its colour, colour spread, land
+        share and whether it was never finished."""
+        fid, root = source[4], source[6]
+        if fid in self.analysed:
+            self.analysed.move_to_end(fid)
+            return self.analysed[fid]
         img = Image.open(io.BytesIO(self.storage.read_fdid(fid))).convert("RGB")
         if img.size != (512, 512):
             img = img.resize((512, 512), Image.LANCZOS)
@@ -235,17 +286,109 @@ class Minimap:
         ocean = water * np.asarray(Image.fromarray((sea * 255).astype(np.uint8)).resize((512, 512), Image.BILINEAR),
                                    np.float32) / 255
         land = np.clip(1 - water - void, 0, 1)
-        blank = np.full_like(bright, 0.0 if root else 1.0)   # no map data: no sea drawn
         lum = a @ np.array([0.3, 0.55, 0.15], np.float32)
-        shallow = ramp(lum, SHALLOW)
-        as_l = lambda x: Image.fromarray((np.clip(x, 0, 1) * 255).astype(np.uint8))   # noqa: E731
-        img = ImageEnhance.Color(img).enhance(1 - MINI_DESAT)
+        soft = np.asarray(Image.fromarray(lum.astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.5)), np.float32)
+        detail = np.abs(lum - soft).reshape(16, 32, 16, 32).mean(axis=(1, 3))
+        blocks = a.reshape(16, 32, 16, 32, 3)
+        spread = blocks.std(axis=(1, 3)).mean(axis=2)
+        dry = land.reshape(16, 32, 16, 32).mean(axis=(1, 3))
+        u8 = lambda x: (np.clip(x, 0, 1) * 255).astype(np.uint8)   # noqa: E731
+        found = {"rgb": np.asarray(img), "land": u8(land), "water": u8(water), "ocean": u8(ocean),
+                 "shallow": u8(ramp(lum, SHALLOW)), "data": bool(root), "colour": blocks.mean(axis=(1, 3)),
+                 "spread": spread, "detail": detail, "dry": dry, "flat": unfinished(spread, dry > 0.9)}
+        self.analysed[fid] = found
+        if len(self.analysed) > ANALYSED:
+            self.analysed.popitem(last=False)
+        return found
+
+    def _donor(self, source, cx: int, cy: int) -> tuple:
+        """The real chunk an unfinished chunk borrows from: (its source, its pixel left and top, colour ratio)."""
+        key = (source[4], cx, cy)
+        if key in self.donors:
+            return self.donors[key]
+        sl, st, sr, sb = source[:4]
+        colour = self.analyse(source)["colour"][cy, cx]
+        centre = np.array((sl + (cx + 0.5) * (sr - sl) / 16, st + (cy + 0.5) * (sb - st) / 16), np.float32)
+        bank = self.bank
+        far = np.sqrt(((bank["xy"] - centre) ** 2).sum(axis=1))
+        idx = np.nonzero(far < DONOR_REACH)[0]
+        if len(idx) < 4 * DONOR_CHOICES:
+            idx = np.arange(len(far))
+        score = np.sqrt(((bank["colour"][idx] - colour) ** 2).sum(axis=1)) + DONOR_DIST * far[idx]
+        best = idx[np.argsort(score, kind="stable")[:DONOR_CHOICES]]
+        mix = source[4] * 7919 + cy * 131 + cx * 31
+        pick = best[mix % len(best)]
+        ratio = np.clip(colour / np.maximum(bank["colour"][pick], 1), 0.75, 1.33) ** DONOR_TINT
+        jx = (mix // 7) % (2 * BORROW_JITTER + 1) - BORROW_JITTER
+        jy = (mix // 101) % (2 * BORROW_JITTER + 1) - BORROW_JITTER
+        found = (self.sources[bank["source"][pick]], int(bank["cx"][pick]) * 32 + jx,
+                 int(bank["cy"][pick]) * 32 + jy, ratio)
+        self.donors[key] = found
+        return found
+
+    def _borrow(self, source, rgb: np.ndarray) -> np.ndarray:
+        """A tile's pixels with its unfinished chunks (and its neighbours' near its edges, so the patches agree across
+        tiles) given borrowed texture."""
+        sl, st, sr, sb = source[:4]
+        k = (sr - sl) / 512                      # world units per minimap pixel
+        o = BORROW_OVERLAP
+        m = 32 + o
+        side = 512 + 2 * m
+        plain = np.zeros((side, side, 3), np.float32)
+        acc = np.zeros((side, side, 3), np.float32)
+        weight = np.zeros((side, side), np.float32)
+        flat = np.zeros((side, side), np.float32)
+        window = taper(32 + 2 * o, o)
+        for near in self.hits(sl - m * k, st - m * k, sr + m * k, sb + m * k):
+            if near[5] != source[5]:
+                continue
+            t = self.analyse(near)
+            dx, dy = round((near[0] - sl) / k) + m, round((near[1] - st) / k) + m
+            x0, y0, x1, y1 = max(dx, 0), max(dy, 0), min(dx + 512, side), min(dy + 512, side)
+            if x1 <= x0 or y1 <= y0:
+                continue
+            plain[y0:y1, x0:x1] = t["rgb"][y0 - dy:y1 - dy, x0 - dx:x1 - dx]
+            for cy, cx in zip(*np.nonzero(t["flat"])):
+                px, py = dx + cx * 32 - o, dy + cy * 32 - o
+                if px >= side or py >= side or px + 32 + 2 * o <= 0 or py + 32 + 2 * o <= 0:
+                    continue
+                donor, left, top, ratio = self._donor(near, cx, cy)
+                patch = self.analyse(donor)["rgb"][top - o:top + 32 + o, left - o:left + 32 + o].astype(np.float32)                     * ratio
+                cx0, cy0 = max(px, 0), max(py, 0)
+                cx1, cy1 = min(px + 32 + 2 * o, side), min(py + 32 + 2 * o, side)
+                part = (slice(cy0 - py, cy1 - py), slice(cx0 - px, cx1 - px))
+                acc[cy0:cy1, cx0:cx1] += patch[part] * window[part][..., None]
+                weight[cy0:cy1, cx0:cx1] += window[part]
+                fx0, fy0 = max(dx + cx * 32, 0), max(dy + cy * 32, 0)
+                flat[fy0:min(dy + cy * 32 + 32, side), fx0:min(dx + cx * 32 + 32, side)] = 1
+        if not weight.any():
+            return rgb
+        lum = plain @ np.array([0.3, 0.55, 0.15], np.float32)
+        fine, broad = (Water._blur(lum, r) for r in BORROW_RELIEF)
+        relief = np.clip(fine / np.maximum(broad, 1), 1 - BORROW_SHADE, 1 + BORROW_SHADE)[..., None]
+        alpha = np.clip(Water._blur(flat, o / 2) * 2, 0, 1) * (weight > 1e-3)
+        borrowed = acc / np.maximum(weight, 1e-6)[..., None] * relief
+        out = plain * (1 - alpha[..., None]) + borrowed * alpha[..., None]
+        return out[m:m + 512, m:m + 512].clip(0, 255).astype(np.uint8)
+
+    def _source(self, source) -> tuple:
+        """A minimap tile tinted (its unfinished blocks given borrowed texture), where it is land, where water, where
+        that water is the sea, how shallow it looks and where the game has no map data (each L)."""
+        fid = source[4]
+        if fid in self.cache:
+            self.cache.move_to_end(fid)
+            return self.cache[fid]
+        t = self.analyse(source)
+        rgb = self._borrow(source, t["rgb"]) if self.bank is not None and t["flat"].any() else t["rgb"]
+        img = ImageEnhance.Color(Image.fromarray(rgb)).enhance(1 - MINI_DESAT)
         # One tint for all (OpenMap tints each tile toward its zone's colour, which leaves straight seams where
         # neighbouring tiles fall in different zones: the cinematic shows them large)
         k = tint(DEFAULT_TONE)
         img = Image.merge("RGB", [band.point(lambda v, f=f: min(255, round(v * f * BRIGHTEN)))
                                   for band, f in zip(img.split(), k)])
-        found = (img, as_l(land), as_l(water), as_l(ocean), as_l(shallow), as_l(blank))
+        layer = lambda n: Image.fromarray(t[n])   # noqa: E731
+        found = (img, layer("land"), layer("water"), layer("ocean"), layer("shallow"),
+                 Image.new("L", (512, 512), 0 if t["data"] else 255))
         self.cache[fid] = found
         if len(self.cache) > CACHE:
             self.cache.popitem(last=False)
@@ -275,13 +418,14 @@ class Minimap:
             mask = np.maximum(mask, np.asarray(part))
         out = Image.new("RGB", size, (0, 0, 0))
         layers = [Image.new("L", size, 0) for _ in range(5)]
-        for sl, st, sr, sb, fid, _, root in hit:
+        for source in hit:
+            sl, st, sr, sb = source[:4]
             left, top = math.floor((sl - x0) * px), math.floor((st - y0) * px)
             w = math.floor((sr - x0) * px) - left
             h = math.floor((sb - y0) * px) - top
             if w < 1 or h < 1:
                 continue
-            img, *parts = self._source(fid, root)
+            img, *parts = self._source(source)
             out.paste(img.resize((w, h), Image.LANCZOS), (left, top))
             for layer, part in zip(layers, parts):
                 layer.paste(part.resize((w, h), Image.BILINEAR), (left, top))
@@ -290,15 +434,59 @@ class Minimap:
         return out, land, water, ocean, shallow, blank
 
 
+class World:
+    """The minimap's land over the whole world at BASE_PX (within OpenMap's grown masks), for the sea's distance from
+    the coast (Water), and the bank of real chunks the unfinished ones borrow from; each tile read once."""
+
+    def __init__(self, mini: Minimap, size: tuple[int, int]):
+        px = BASE_PX
+        land = Image.new("L", size, 0)
+        bank = {"xy": [], "colour": [], "source": [], "cx": [], "cy": []}
+        inner = np.zeros((16, 16), bool)
+        inner[1:-1, 1:-1] = True                 # (a patch reaches past its chunk)
+        for n, source in enumerate(mini.sources):
+            sl, st, sr, sb = source[:4]
+            box = tuple(math.floor(v * px) for v in (sl, st, sr, sb))
+            t = mini.analyse(source)
+            land.paste(Image.fromarray(t["land"]).resize((box[2] - box[0], box[3] - box[1]), Image.BILINEAR),
+                       box[:2])
+            flat = t["flat"]
+            beside = flat.copy()
+            beside[1:] |= flat[:-1]
+            beside[:-1] |= flat[1:]
+            beside[:, 1:] |= flat[:, :-1]
+            beside[:, :-1] |= flat[:, 1:]
+            real = inner & (t["dry"] > 0.97) & ~beside & (t["detail"] > BANK_DETAIL)
+            cy, cx = np.nonzero(real)
+            bank["xy"].append(np.stack([sl + (cx + 0.5) * (sr - sl) / 16, st + (cy + 0.5) * (sb - st) / 16], 1))
+            bank["colour"].append(t["colour"][cy, cx])
+            bank["source"].append(np.full(len(cx), n))
+            bank["cx"].append(cx)
+            bank["cy"].append(cy)
+            print(f"  world: {n + 1}/{len(mini.sources)} minimap tiles", end="\r")
+        print()
+        mini.bank = {k: np.concatenate(v).astype(np.float32 if k in ("xy", "colour") else np.int32)
+                     for k, v in bank.items()}
+        print(f"  {len(mini.bank['xy'])} real chunks to borrow from")
+        mask = np.zeros((size[1], size[0]), np.uint8)
+        for ui_map, m in mini.masks.items():
+            cl, cr, ct, cb = maps.CONTINENT_IN_WORLD[ui_map]
+            box = (round(cl * W * px), round(ct * H * px), round(cr * W * px), round(cb * H * px))
+            layer = Image.new("L", size, 0)        # (a continent may reach past the world's picture)
+            layer.paste(m.resize((box[2] - box[0], box[3] - box[1]), Image.BILINEAR), box[:2])
+            mask = np.maximum(mask, np.asarray(layer))
+        self.land = Image.fromarray(np.minimum(np.asarray(land), mask))
+
+
 class Water:
     """How the drawn sea looks, each as a picture of the world at BASE_PX: its distance from the real coast (the
     minimap's dry land, from the game's liquid), the painted map's open sea carried in to the coasts, and how much the
     game's map data counts (none past it: DATA_FADE)."""
 
-    def __init__(self, painted_base: Image.Image, mini: "Minimap", sources):
+    def __init__(self, painted_base: Image.Image, world: "World", sources):
         size = painted_base.size
         px = BASE_PX
-        self.coast = Image.fromarray(self._coast_distance(mini), "F").resize(size, Image.BILINEAR)
+        self.coast = Image.fromarray(self._coast_distance(world.land), "F").resize(size, Image.BILINEAR)
         far = np.asarray(self.coast, np.float32)
         # The painted open sea, carried to the coasts (a normalized blur, wider where none is near)
         clear = far >= SEA_CLEAR
@@ -324,25 +512,12 @@ class Water:
                                     .astype(np.uint8))
 
     @classmethod
-    def _coast_distance(cls, mini: "Minimap") -> np.ndarray:
+    def _coast_distance(cls, land: Image.Image) -> np.ndarray:
         """World units from the nearest land (up to COAST_MAX), at COAST_PX: the minimap's dry land within OpenMap's
         (grown) land masks, measured by dilating it a pixel at a time, square and diamond in turn (about round)."""
         size = (round(W * COAST_PX), round(H * COAST_PX))
-        dry = Image.new("L", size, 0)
-        for n, (sl, st, sr, sb, fid, _, root) in enumerate(mini.sources):
-            box = tuple(math.floor(v * COAST_PX) for v in (sl, st, sr, sb))
-            dry.paste(mini._source(fid, root)[1].resize((box[2] - box[0], box[3] - box[1]), Image.BILINEAR), box[:2])
-            print(f"  coast: {n + 1}/{len(mini.sources)} minimap tiles", end="\r")
-        print()
-        mask = np.zeros((size[1], size[0]), np.uint8)
-        for ui_map, m in mini.masks.items():
-            cl, cr, ct, cb = maps.CONTINENT_IN_WORLD[ui_map]
-            box = (round(cl * W * COAST_PX), round(ct * H * COAST_PX), round(cr * W * COAST_PX),
-                   round(cb * H * COAST_PX))
-            layer = Image.new("L", size, 0)        # (a continent may reach past the world's picture)
-            layer.paste(m.resize((box[2] - box[0], box[3] - box[1]), Image.BILINEAR), box[:2])
-            mask = np.maximum(mask, np.asarray(layer))
-        cur = (np.asarray(dry) > 127) & (mask > 127)
+        dry = land.resize(size, Image.BILINEAR)
+        cur = np.asarray(dry) > 127
         dist = np.full(cur.shape, float(COAST_MAX), np.float32)
         for n in range(int(COAST_MAX * COAST_PX) + 1):
             dist[cur & (dist == COAST_MAX)] = n / COAST_PX
@@ -500,7 +675,8 @@ def load(openmap: Path, install_folder: Path | None, world: Path) -> tuple[Paint
              for ui_map, m in masks.items()}
     painted = Painted(world)
     mini = Minimap(storage, sources, grown, zone_at, zone_tones)
-    return painted, mini, Water(painted.base, mini, sources)
+    whole = World(mini, painted.base.size)
+    return painted, mini, Water(painted.base, whole, sources)
 
 
 def main() -> None:
