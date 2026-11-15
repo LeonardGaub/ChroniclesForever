@@ -7,7 +7,8 @@ at the time: older entries may describe things that changed or were removed late
 ### Cinematic: detailed minimap world map, 4K speed (2026-11-14/15)
 - The user asked to try OpenMap's zoomed-in map (the game's minimap tiles) in the cinematic, then to show only it
   (the fade from the painted map looked bad). `tools/build_minimap_detail.py` bakes `maps/detail/` (base.jpg, 16/,
-  40/; ~65 MB, gitignored): the minimap, tinted toward the parchment, opaque at every level; `ui/world_art.py`
+  40/; ~65 MB, committed at the user's request so friends' packages carry it): the minimap, tinted toward the
+  parchment, opaque at every level; `ui/world_art.py`
   shows one picture per 32-unit cell (the finest loaded), the whole base far out, and takes no city maps. Without
   `maps/detail/` the painted map serves as before.
 - Water: telling it by the minimap's colour failed (dark green lakes kept, dark meadows cut) and the painted map
