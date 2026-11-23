@@ -10,6 +10,8 @@ then turn "Unreleased" into the uploaded version and date.
 
 - The route no longer records two points in the same second (it could after a loading screen, a zone change or
   on a flight path). The newer place is kept, with the teleport or hearthstone mark of the first.
+- More history per character: the route keeps 400,000 points before the oldest are thinned into the archive
+  (was 200,000, roughly 220 hours of movement instead of 110).
 
 ### Desktop app (friends' package only, not part of the CurseForge upload)
 

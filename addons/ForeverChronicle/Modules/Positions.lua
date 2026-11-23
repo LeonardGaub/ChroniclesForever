@@ -22,9 +22,9 @@ local Util = FC.Util
 
 local Positions = FC:NewModule("Positions", { order = 26, defaults = { enabled = true, interval = 2 } })
 
--- ~110 hours of movement at 2 s; standing still adds no points. Older points are not lost: they are thinned
+-- ~220 hours of movement at 2 s; standing still adds no points. Older points are not lost: they are thinned
 -- out (FC.Route.Thin) and kept in the route archive, many points per record.
-FC.Storage:DefineStream("positions", 200000, "Interface\\Icons\\INV_Boots_05", {
+FC.Storage:DefineStream("positions", 400000, "Interface\\Icons\\INV_Boots_05", {
   quiet = true, onTrim = function(records) Positions:Archive(records) end })
 FC.Storage:DefineStream("routeArchive", 2000, "Interface\\Icons\\INV_Misc_Map02")
 

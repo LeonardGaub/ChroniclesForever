@@ -11,7 +11,12 @@ at the time: older entries may describe things that changed or were removed late
   route archive empty), no gaps, every point of the file in the database. `Route.Thin` run over the real points
   outside the game (fengari, `Core/Route.lua` alone): of the oldest 20,000 it keeps 14,522, of all 178,566 it
   keeps 112,895; every removed sample lies within 0.0005 map units of the replay; no teleport, mount change, map
-  change or stand of 10 s or more removed. So the cap loses nothing to see; the cap stays at 200,000.
+  change or stand of 10 s or more removed. So the cap loses nothing to see.
+- The user then: "Could we also increase the limit?" The cap is 400,000 now (was 200,000; about 37 more play
+  days at this pace). What it costs: the points past 200,000 stay as recorded instead of thinned (about 63-73%
+  kept), so the saved file and the map page's memory grow a little faster; the map page parses the archive's
+  points too, so its memory grows with the route's length either way (an estimate from Lua's table layout, not
+  measured in game: about 0.7 KB a point once the map page was open). Not tested in game at this size.
 - Found on the way: 381 pairs of points with the same time (310 on flight paths; 21 teleports, 10 of them
   hearthstones). The extra sample one second after a zone change, a loading screen or a teleport cast
   (`sampleSoon`) falls into the ticker's second. The database keeps one point a second (key: character, time),
