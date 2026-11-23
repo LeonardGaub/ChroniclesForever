@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..storage.database import Database
-from ..storage.repository import PositionPoint, Repository, int_or_none
+from ..storage.repository import PositionPoint, Repository, int_or_none, merge_same_second
 from ..wow.lua_parser import LuaParseError, as_dict, as_list, parse_saved_variables_bytes, parse_value
 
 VARIABLE_NAME = "ForeverChronicleDB"
@@ -367,7 +367,7 @@ class SavedVariablesImporter:
                     result.invalid += 1
                 else:
                     archived.append(point)
-        self.repo.upsert_positions(character_id, archived)
+        self.repo.upsert_positions(character_id, merge_same_second(archived))
         # Group: one string per stretch with the same group, "start,until,name/class/guid;..." (Modules/Group.lua).
         for text in as_list(as_dict(streams.get("group")).get("records")):
             stretch = parse_group_stretch(text)
@@ -407,14 +407,20 @@ class SavedVariablesImporter:
         changes its newest point (a stationary point's until grows, Modules/Positions.lua), so the points before the
         newest one imported last time are stored as they are and left out; that one is written again. Trusted only
         when that point is in the file and stored: else (a restarted stream, a friend's file, a seq number merged in
-        from another PC's export) all points are written, as before."""
+        from another PC's export, a rewrite asked for by a database migration) all points are written, as before.
+        Points of the same second are stored as one (merge_same_second): the written part starts at the first of
+        them."""
         last = None if self._owner_id is not None else self.repo.last_seq(character_id, "positions")
         start = 0
-        if last is not None and points and points[-1][0] >= last:
+        if last is not None and self.repo.needs_rewrite(character_id, "positions"):
+            self.repo.clear_rewrite(character_id, "positions")
+        elif last is not None and points and points[-1][0] >= last:
             i = bisect_left(points, last, key=itemgetter(0))   # seqs rise with the index
             if i < len(points) and points[i][0] == last and self.repo.has_position(character_id, points[i][1].time):
                 start = i
-        return [p for _, p in points[start:]]
+                while start > 0 and points[start - 1][1].time == points[start][1].time:
+                    start -= 1
+        return merge_same_second(p for _, p in points[start:])
 
     def _track_stream(self, character_id: str, stream: str, records: list[dict[str, Any]], import_id: int,
                       result: ImportResult) -> None:

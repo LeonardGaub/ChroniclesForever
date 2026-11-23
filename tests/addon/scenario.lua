@@ -603,11 +603,26 @@ if PHASE == 6 then
   MOCK.advance(30)
   check(#points() == 4, "staying in the dungeon extends the point")
   MOCK.instance = nil; MOCK.zone = nil
+  -- Two samples in one second (the extra sample after a loading screen meets the regular one): one point,
+  -- at the newer place, with the teleport mark of the first.
+  local P = FC:GetModule("Positions")
+  MOCK.x = 0.52; P.afterLoading = true; P:Sample()
+  local n = #points()
+  check(n == 5 and points()[n]:find(",0.5200,", 1, true) and points()[n]:find(",J,", 1, true),
+    "first sample after a loading screen: " .. points()[n])
+  MOCK.x = 0.53; P:Sample()
+  check(#points() == n and points()[n]:find(",0.5300,", 1, true) and points()[n]:find(",J,", 1, true),
+    "a second sample in the same second replaces the point and keeps its mark: " .. points()[n])
+  local t5 = points()[n]:match("^(%d+)")
+  MOCK.x = 0.54; MOCK.advance(2)
+  check(#points() == n + 1 and points()[n]:find(",0.5300,", 1, true) and points()[n + 1]:match("^(%d+)") ~= t5
+    and not points()[n + 1]:find(",J,", 1, true), "the next second adds a point again: " .. points()[n + 1])
   FC.db.settings.modules.Positions.enabled = false
   FC:GetModule("Positions"):Restart()
   MOCK.x = 0.6
+  local enabledCount = #points()
   MOCK.advance(30)
-  check(#points() == 4, "no sampling when disabled")
+  check(#points() == enabledCount, "no sampling when disabled")
 end
 
 if PHASE == 7 then

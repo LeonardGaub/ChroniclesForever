@@ -11,6 +11,7 @@
 --               a hearthstone (or Astral Recall) / another teleport spell the player cast (always with "J")
 --   instanceID: set inside instances, where the client gives no map position (zone-only sample)
 -- Coordinates are never interpolated. Standing still extends the previous sample instead of adding new ones.
+-- No two samples share a time: a second sample within the same second replaces the first (see Sample).
 --
 -- Dungeon entrances (FC.db.entrances, account-wide): instanceID -> { mapID, x, y, source, name }.
 --   source "journal": from the encounter journal's entrance list of a zone (when the client has it)
@@ -195,7 +196,15 @@ function Positions:Sample()
   if cast and last and (afterLoading or self:IsFar(last, s)) then
     s.cause, s.jump, self.cast = cast.flag, true, nil
   end
-  FC.Storage:AppendRaw("positions", encode(s))
+  if last and last.time == now then
+    -- A second sample in the same second (the extra one after a zone change or a loading screen meets the
+    -- ticker's): a point's time has whole seconds and the desktop app keeps one point a second, so the newer
+    -- place takes the older point's record and keeps its teleport marks.
+    s.jump, s.cause = s.jump or last.jump, s.cause or last.cause
+    FC.Storage:ReplaceLast("positions", encode(s))
+  else
+    FC.Storage:AppendRaw("positions", encode(s))
+  end
   if s.instanceID then self:LearnEntrance(s.instanceID, last, now) end
   self.last = s
   if s.mapID then self:RecordMap(s.mapID) end

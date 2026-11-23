@@ -64,7 +64,7 @@ RECORD_TYPES: list[RecordType] = [
     RecordType("group_stretch", "group_stretches", ("started_at",), merge="newer", compare="until_at"),
     RecordType("gear", "gear", ("slot",), merge="newer", compare="updated_at"),
     RecordType("data_gap", "data_gaps", ("stream", "from_seq", "to_seq"), local=("gap_id", "import_id")),
-    RecordType("stream_state", "stream_state", ("stream",), merge="newer", compare="last_seq"),
+    RecordType("stream_state", "stream_state", ("stream",), merge="newer", compare="last_seq", local=("rewrite",)),
 ]
 BY_NAME = {t.name: t for t in RECORD_TYPES}
 # Record types of earlier app versions whose data is no longer kept (the profession snapshots): skipped quietly.

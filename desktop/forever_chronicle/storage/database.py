@@ -312,6 +312,13 @@ MIGRATIONS: list[str] = [
     DELETE FROM events WHERE event_type = 'recipe_learned';
     DELETE FROM client_capabilities WHERE capability = 'recipes';
     """,
+    # 15: route points recorded in the same second were stored mixed up (the first one's place with the second
+    # one's marks, so some teleports lost their mark). The next import of a character's file writes all its
+    # route points again (stream_state.rewrite, importing/sv_importer.py); the addon's file still holds them.
+    """
+    ALTER TABLE stream_state ADD COLUMN rewrite INTEGER NOT NULL DEFAULT 0;
+    UPDATE stream_state SET rewrite = 1 WHERE stream = 'positions';
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

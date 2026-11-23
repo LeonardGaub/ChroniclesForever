@@ -149,6 +149,93 @@ def test_reimport_writes_all_points_when_the_stored_seq_is_not_ours(db, data):
     assert all(p.until != 1 for p in positions_of(db))
 
 
+HEARTH = "1791000010,1414,0.5357,0.5385,,JH,"            # first sample after a hearthstone: marks, continent place
+ARRIVED = "1791000010,1413,0.5200,0.2996,1791000013,,"   # the same second: the place in the zone, no marks
+SAME_SECOND = ["1791000000,1413,0.1000,0.1000,,,", HEARTH, ARRIVED,
+               "1791000020,1413,0.5300,0.3000,,T,", "1791000020,1413,0.5400,0.3100,,T,"]
+
+
+def set_positions(data, records):
+    stream = data["ForeverChronicleDB"]["characters"][GUID]["streams"]["positions"]
+    stream["records"], stream["nextSeq"] = list(records), len(records) + 1
+
+
+def test_points_of_the_same_second_are_stored_as_one(db, data):
+    """The newer place with the teleport marks of either (the addon up to 0.17 wrote such pairs)."""
+    set_positions(data, SAME_SECOND)
+    result = SavedVariablesImporter(db).import_data(copy.deepcopy(data), "first")
+    points = {p.time: p for p in positions_of(db)}
+    assert result.positions == 5 and len(points) == 3 and result.gaps == 0
+    hearth = points[1791000010]
+    assert (hearth.map_id, hearth.x, hearth.y, hearth.until) == (1413, 0.52, 0.2996, 1791000013)
+    assert hearth.jump and hearth.cause == "hearth"
+    assert points[1791000020].x == 0.54 and points[1791000020].taxi
+
+
+@pytest.mark.parametrize("first_file", [2, 3])
+def test_same_second_points_keep_their_marks_across_imports(db, data, first_file):
+    """The file imported first ends at the first or at the second point of the pair; the next import writes the
+    newest point imported before again, and with it the other point of its second."""
+    importer = SavedVariablesImporter(db)
+    set_positions(data, SAME_SECOND[:first_file])
+    importer.import_data(copy.deepcopy(data), "first")
+    set_positions(data, SAME_SECOND)
+    importer.import_data(copy.deepcopy(data), "second")
+    hearth = {p.time: p for p in positions_of(db)}[1791000010]
+    assert (hearth.map_id, hearth.x, hearth.until) == (1413, 0.52, 1791000013)
+    assert hearth.jump and hearth.cause == "hearth"
+
+
+def test_route_archive_points_of_the_same_second_are_stored_as_one(db, data):
+    data["ForeverChronicleDB"]["characters"][GUID]["streams"]["routeArchive"] = {"nextSeq": 2, "records": [
+        "1790000000,1413,0.1000,0.1000,,,;" + HEARTH.replace("1791", "1790"),
+        ARRIVED.replace("1791", "1790")]}     # the pair lies in two archive records
+    SavedVariablesImporter(db).import_data(copy.deepcopy(data), "fixture")
+    hearth = {p.time: p for p in positions_of(db)}[1790000010]
+    assert (hearth.map_id, hearth.x) == (1413, 0.52) and hearth.jump and hearth.cause == "hearth"
+
+
+def test_migration_has_the_route_points_written_again(tmp_path, data):
+    """Databases up to schema 14 stored two points of one second mixed up (the first one's place, the second one's
+    marks). The migration asks for a rewrite, the next import of the character's file repairs the rows, once."""
+    import sqlite3
+    from forever_chronicle.storage.database import MIGRATIONS, SCHEMA_VERSION
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(path)
+    for script in MIGRATIONS[:14]:
+        conn.executescript(script)
+    conn.execute("PRAGMA user_version = 14")
+    conn.commit()
+    conn.close()
+    old = Database(path, tmp_path / "backups")
+    try:
+        assert old.version == SCHEMA_VERSION
+        importer, repo = SavedVariablesImporter(old), Repository(old.conn)
+        set_positions(data, SAME_SECOND)
+        importer.import_data(copy.deepcopy(data), "first")
+        cid = character_id(old)
+        assert not repo.needs_rewrite(cid, "positions")
+        # The rows as the old importer left them, and the mark the migration sets for a character it finds.
+        old.conn.execute("UPDATE positions SET map_id = 1414, x = 0.5357, y = 0.5385, jump = 0, cause = NULL "
+                         "WHERE occurred_at = 1791000010")
+        old.conn.execute("UPDATE positions SET x = 0.53 WHERE occurred_at = 1791000020")
+        old.conn.executescript(MIGRATIONS[14].replace("ALTER TABLE stream_state ADD COLUMN rewrite INTEGER NOT NULL "
+                                                      "DEFAULT 0;", ""))
+        assert repo.needs_rewrite(cid, "positions")
+        result = importer.import_data(copy.deepcopy(data), "second")
+        points = {p.time: p for p in positions_of(old)}
+        assert result.gaps == 0 and len(points) == 3 and not repo.needs_rewrite(cid, "positions")
+        assert (points[1791000010].map_id, points[1791000010].x) == (1413, 0.52)
+        assert points[1791000010].jump and points[1791000010].cause == "hearth"
+        assert points[1791000020].x == 0.54
+        # Once: the next import leaves older points alone again.
+        old.conn.execute("UPDATE positions SET until_at = 1 WHERE occurred_at = 1791000000")
+        importer.import_data(copy.deepcopy(data), "third")
+        assert {p.time: p for p in positions_of(old)}[1791000000].until == 1
+    finally:
+        old.close()
+
+
 def test_prepared_file_imports_like_the_raw_data(db, tmp_path, addon_fixture, sv_data):
     """read_saved_file parses and prepares (the background import does that in a worker thread); import_read gives
     the same result as import_data on the raw data."""

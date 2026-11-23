@@ -4,6 +4,36 @@ The session notes that used to be the "History" section of `NEXT_STEPS.md`, newe
 at the time: older entries may describe things that changed or were removed later. The current state is in
 `NEXT_STEPS.md`.
 
+### Route points: the cap, and two points in one second (2026-11-22)
+- The user: "Reaching step limit again. I dont want to loose anything" (the "Routenpunkte" bar on the addon's
+  settings page: 178,566 of 200,000 for the level 60 character, about 6,000 new points a play day).
+- Checked on the real saved file and the desktop database (read only): nothing dropped so far (`dropped` 0, the
+  route archive empty), no gaps, every point of the file in the database. `Route.Thin` run over the real points
+  outside the game (fengari, `Core/Route.lua` alone): of the oldest 20,000 it keeps 14,522, of all 178,566 it
+  keeps 112,895; every removed sample lies within 0.0005 map units of the replay; no teleport, mount change, map
+  change or stand of 10 s or more removed. So the cap loses nothing to see; the cap stays at 200,000.
+- Found on the way: 381 pairs of points with the same time (310 on flight paths; 21 teleports, 10 of them
+  hearthstones). The extra sample one second after a zone change, a loading screen or a teleport cast
+  (`sampleSoon`) falls into the ticker's second. The database keeps one point a second (key: character, time),
+  and the upsert updated only until and the marks: the row had the first point's place with the second point's
+  marks. All 21 teleports had lost "J" (and "H"/"P"); the first point's place after a loading screen is often on
+  the continent map, the second one's in the zone.
+- Addon (`Positions:Sample`): a sample in the same second as the last one replaces its record
+  (`Storage:ReplaceLast`), with the jump and the cause of either.
+- Desktop: `merge_same_second` (storage/repository.py: the last point's place, the marks of any) for the positions
+  stream and the route archive; the written part of a file starts at the first point of the last imported
+  second; the upsert also sets the place (map, x, y, instance, taxi). Schema 15: `stream_state.rewrite`, set for
+  every character's positions; the next import of the character's file writes all its points again and clears
+  it (never exported). An unchanged file is still skipped at start, so the repair runs after the next play
+  session or a manual import.
+- Checked on a copy of the real database: migration, then the real file: 1.5 s for 214,048 points, no gaps, no
+  stored point differs from the file, all 21 teleport marks and 10 hearthstones back.
+- Left: the settings page's text says a full storage drops its oldest entries, which is wrong for route points
+  (they go to the archive); the route archive counts records (2,000), and a trim at logout makes a record with
+  fewer than 400 points, so it fills faster than 800,000 points (months away; the desktop keeps every point).
+- Tests: the addon's same-second sample (phase 6); pairs in one file, across two imports, in the archive, the
+  rewrite after the migration. 287 pass.
+
 ### Cinematic: flights (2026-11-16, evening)
 - The user: "Yes, chase flights" (after the foreground run: flights 36 fps, seconds at 11-13).
 - Where a long frame goes: the window thread sat inside Qt with none of our code running, busy or blocked. Timed

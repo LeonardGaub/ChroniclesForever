@@ -6,7 +6,7 @@ import json
 import sqlite3
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Iterable
 
 
@@ -143,6 +143,23 @@ class PositionPoint:
         flags = parts[5]
         cause = "hearth" if "H" in flags else "spell" if "P" in flags else None
         return cls(t, until, map_id, x, y, instance_id, "T" in flags, "J" in flags, "M" in flags, cause)
+
+
+def merge_same_second(points: Iterable[PositionPoint]) -> list[PositionPoint]:
+    """One point a second, as the positions table stores them. The addon up to 0.17 could write two points in one
+    second (its extra sample after a zone change or a loading screen met the regular one); of such points, given in
+    the order recorded, the last one's place stays, with the teleport marks of any of them (the first point after
+    a hearthstone carried the marks, the second the place in the zone)."""
+    out: list[PositionPoint] = []
+    for p in points:
+        if out and out[-1].time == p.time:
+            earlier = out[-1]
+            if (earlier.jump and not p.jump) or (earlier.cause and not p.cause):
+                p = replace(p, jump=p.jump or earlier.jump, cause=p.cause or earlier.cause)
+            out[-1] = p
+        else:
+            out.append(p)
+    return out
 
 
 def int_or_none(text: Any) -> int | None:
@@ -314,6 +331,16 @@ class Repository:
         self._upsert("stream_state", {"character_id": character_id, "stream": stream, "last_seq": seq},
                      ("character_id", "stream"))
 
+    def needs_rewrite(self, character_id: str, stream: str) -> bool:
+        """True when a migration asked for the stream's stored records to be written again from the next file."""
+        row = self.conn.execute("SELECT rewrite FROM stream_state WHERE character_id = ? AND stream = ?",
+                                (character_id, stream)).fetchone()
+        return bool(row and row[0])
+
+    def clear_rewrite(self, character_id: str, stream: str) -> None:
+        self.conn.execute("UPDATE stream_state SET rewrite = 0 WHERE character_id = ? AND stream = ? AND rewrite != 0",
+                          (character_id, stream))
+
     def add_gap(self, character_id: str, stream: str, from_seq: int, to_seq: int, before_time: int | None,
                 import_id: int) -> None:
         self.conn.execute("""INSERT INTO data_gaps (character_id, stream, from_seq, to_seq, before_time, import_id,
@@ -433,12 +460,19 @@ class Repository:
 
     _UPSERT_POSITION = """INSERT INTO positions (character_id, occurred_at, until_at, map_id, x, y, instance_id,
         on_taxi, jump, mounted, cause) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (character_id, occurred_at) DO UPDATE
-        SET until_at = excluded.until_at, jump = excluded.jump, mounted = excluded.mounted, cause = excluded.cause
-        WHERE excluded.until_at IS NOT positions.until_at OR excluded.jump != positions.jump
-        OR excluded.mounted != positions.mounted OR excluded.cause IS NOT positions.cause"""
+        SET until_at = excluded.until_at, map_id = excluded.map_id, x = excluded.x, y = excluded.y,
+        instance_id = excluded.instance_id, on_taxi = excluded.on_taxi, jump = excluded.jump,
+        mounted = excluded.mounted, cause = excluded.cause
+        WHERE excluded.until_at IS NOT positions.until_at OR excluded.map_id IS NOT positions.map_id
+        OR excluded.x IS NOT positions.x OR excluded.y IS NOT positions.y
+        OR excluded.instance_id IS NOT positions.instance_id OR excluded.on_taxi != positions.on_taxi
+        OR excluded.jump != positions.jump OR excluded.mounted != positions.mounted
+        OR excluded.cause IS NOT positions.cause"""
 
     def upsert_position(self, character_id: str, p: "PositionPoint") -> None:
-        """Inserts a point. A stationary point may have grown (until_at) since the last import."""
+        """Inserts a point, or sets the stored point of that second to it: a stationary point may have grown
+        (until_at) since the last import, and the addon may have replaced its newest point by one recorded later
+        in the same second."""
         self.upsert_positions(character_id, (p,))
 
     def upsert_positions(self, character_id: str, points: Iterable["PositionPoint"]) -> None:

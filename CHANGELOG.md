@@ -6,7 +6,16 @@ then turn "Unreleased" into the uploaded version and date.
 
 ## Unreleased
 
+### Addon
+
+- The route no longer records two points in the same second (it could after a loading screen, a zone change or
+  on a flight path). The newer place is kept, with the teleport or hearthstone mark of the first.
+
 ### Desktop app (friends' package only, not part of the CurseForge upload)
+
+- Route points recorded in the same second are stored correctly: some teleports and hearthstones had lost their
+  mark, and such a point showed the earlier of the two places. Existing routes repair themselves at the next
+  import after you played, or when you import by hand on the Import page.
 
 - Cinema: level-up screenshots stop the replay again and show large in the middle; all other screenshots land
   in two bigger columns at the left and right edges while the journey goes on. In the settings you choose
