@@ -10,6 +10,15 @@ everything instead of its pieces (hundreds of small pictures cost three times on
 background, a coarser picture shows meanwhile; the video export decodes them at once) and let go when the view has
 moved on, or once a finer one has taken their cell.
 
+Levels: the base, then each folder of tiles; and where a folder's tiles are three times finer than the level below
+or more, the same tiles read at half their size as a level in between (HALF_FROM). A flight seen from high up
+(6.7 screen pixels a world unit at 4K) showed some 240 tiles of 516 px at 0.42 of their size, 250 MB of pixels
+where the screen can show a quarter; and new pixels cost the graphics card 3 ms a megabyte (cinematic_gl), which
+made a flight's frames 200-800 ms long (2026-11-16).
+
+Drawn by the graphics card, a tile's pixels are sent a share each frame (cinematic_gl.MapBatch), so a tile is
+shown only once it is `ready`: the coarser picture of its cell stays until then.
+
 The detailed map (tools/build_minimap_detail.py, maps/detail/): the game's minimap over the painted map at every
 level, so zooming never crosses from one map to another (the user's choice, 2026-11-14; FC_MINIMAP=0 shows the
 painted map instead). Its levels: the base at BASE_PX, tiles at TILE_PX and, where there is land, at MINI_PX.
@@ -34,11 +43,12 @@ from ..domain import maps
 from ..wow import map_art
 from . import cinematic_gl
 from .cinematic_fx import clamp
-from .image_loader import ImageLoader
+from .image_loader import ImageLoader, decode
 
 W, H = maps.ART_WIDTH, maps.ART_HEIGHT
 LEVEL_FROM = 1.15       # a level comes in where the next coarser one would be stretched this much (device pixels)
 LEVEL_BACK = 0.9        # ... and goes again only below this share of that (no reloading back and forth)
+HALF_FROM = 3.0         # a folder's tiles this many times finer than the level below: a level of them at half size
 PIECES_MAX = 40         # more cells than this showing the base: the whole base picture serves instead of pieces
 NEAR = 0.5              # tiles are loaded this many tile widths past the view ...
 KEEP = 1.0              # ... and stay loaded until this many past it
@@ -82,8 +92,9 @@ def soft_edges(pixmap: QPixmap) -> QPixmap:
 
 @dataclass
 class _Level:
-    px: int                                  # pixels per world unit
+    px: int                                  # pixels per world unit (of its pictures as they are loaded)
     folder: Path
+    shrink: int = 1                          # its tiles are the folder's at 1/shrink of their size
     known: set = field(default_factory=set)  # cells it has a tile for
     tiles: dict = field(default_factory=dict)     # cell -> item
     pending: set = field(default_factory=set)     # cells being decoded
@@ -95,11 +106,17 @@ class _Level:
 class WorldArt:
     def __init__(self, scene: QGraphicsScene, background: bool = True, gpu: bool = False, root=None):
         """background: tiles are decoded in worker threads (False: at once, for the video export).
-        gpu: the view is drawn by the graphics card: pictures are cinematic_gl.MapPicture items (textures).
+        gpu: the view is drawn by the graphics card: pictures are cinematic_gl.MapPicture (textures), all drawn
+        by one item (batch).
         root: the item the pictures hang under (the view's camera, cinematic_fx.CinemaView; None: the scene)."""
         self.scene = scene
         self.gpu = gpu
         self.root = root
+        self.batch: cinematic_gl.MapBatch | None = None
+        if gpu:
+            self.batch = cinematic_gl.MapBatch(QRectF(-W, -H, 3 * W, 3 * H))
+            self.batch.setZValue(Z_BASE - 1)
+            self._add(self.batch)
         self.loader = ImageLoader(scene) if background else None
         found = _folder()
         self.detailed = found is not None and found[0].parent.name == "detail"
@@ -113,13 +130,19 @@ class WorldArt:
         if found is None:
             return
         base_path, levels = found
+        below = map_art.BASE_PX
         for px, folder in levels:
-            level = _Level(px, folder)
+            known = set()
             for f in folder.glob("*_*.jpg"):
                 i, _, j = f.stem.partition("_")
                 if i.isdigit() and j.isdigit():
-                    level.known.add((int(i), int(j)))
-            self.levels.append(level)
+                    known.add((int(i), int(j)))
+            if px >= below * HALF_FROM and px % 2 == 0:
+                self.levels.append(_Level(px // 2, folder, 2, set(known)))
+            self.levels.append(_Level(px, folder, 1, known))
+            below = px
+        if self.batch is not None:
+            self.batch.on_ready = self._ready
         self._cut_base(QImage(str(base_path)) if gpu else QPixmap(str(base_path)))
 
     @property
@@ -127,11 +150,13 @@ class WorldArt:
         """Every loaded tile, (level px, i, j) -> item (for tests and diagnostics)."""
         return {(lv.px, *cell): item for lv in self.levels for cell, item in lv.tiles.items()}
 
-    def _picture(self, picture):
-        """A map picture in the scene (QPixmap; a QImage for the graphics card), drawn smooth."""
-        if self.gpu:
-            item = cinematic_gl.MapPicture(picture)
-            self._add(item)
+    def _picture(self, picture, tile=None):
+        """A map picture in the scene (QPixmap; a QImage for the graphics card), drawn smooth.
+        tile: (level index, cell) of a tile. Decoded in the background and drawn by the graphics card, a tile
+        is sent there bit by bit and is ready (to be shown) only then; everything else at once."""
+        if self.batch is not None:
+            item = cinematic_gl.MapPicture(picture, waits=tile is not None and self.loader is not None, tag=tile)
+            self.batch.add(item)
             return item
         item = self.scene.addPixmap(picture)
         item.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
@@ -144,6 +169,27 @@ class WorldArt:
             item.setParentItem(self.root)
         else:
             self.scene.addItem(item)
+
+    def _remove(self, item) -> None:
+        if self.batch is not None:
+            self.batch.remove(item)
+        else:
+            self.scene.removeItem(item)
+
+    @property
+    def keepable(self) -> bool:
+        """True if it can be taken off the scene and put back (detach, attach): all it shows is in its batch."""
+        return self.batch is not None and not self.cities
+
+    def detach(self) -> None:
+        """Takes its pictures off the scene, to be kept while the scene shows another map (keepable only)."""
+        if self.batch.scene() is not None:
+            self.batch.scene().removeItem(self.batch)
+
+    def attach(self, root=None) -> None:
+        """Puts its pictures back on the scene, as they were (root: as given when it was made)."""
+        self.root = root
+        self._add(self.batch)
 
     def _cut_base(self, base) -> None:
         """The base picture as one piece per cell (a pixel of margin round each), so a cell with a tile does not
@@ -158,6 +204,8 @@ class WorldArt:
         self.whole.setScale(1 / k)
         self.whole.setZValue(Z_BASE - 0.5)
         self.whole.hide()
+        if self.batch is not None:               # (43 MB that show all at once when a flight pulls far back)
+            self.batch.send_ahead(self.whole)
         for i in range(math.ceil(W / unit)):
             for j in range(math.ceil(H / unit)):
                 left, top = max(0, math.floor(i * unit * k) - 1), max(0, math.floor(j * unit * k) - 1)
@@ -215,9 +263,11 @@ class WorldArt:
                     n -= 1                       # (no tile that fine here: the sea, the minimap's gaps)
                 wanted[(i, j)] = n
         self.wanted = wanted
-        for cell, n in wanted.items():
-            if n >= 0:
-                self._request(n, cell)
+        middle = visible.center()
+        mi, mj = middle.x() / unit - 0.5, middle.y() / unit - 0.5
+        for cell in sorted(wanted, key=lambda c: abs(c[0] - mi) + abs(c[1] - mj)):   # the middle of the view first
+            if wanted[cell] >= 0:
+                self._request(wanted[cell], cell)
         keep = visible.adjusted(-unit * KEEP, -unit * KEEP, unit * KEEP, unit * KEEP)
         for n, level in enumerate(self.levels):
             for cell in list(level.tiles):
@@ -225,7 +275,7 @@ class WorldArt:
                 inside = keep.intersects(QRectF(cell[0] * unit, cell[1] * unit, unit, unit))
                 # let go: far from the view, or its cell has the picture it should show (this one is not it)
                 if not inside or (want is not None and want != n and self._shown(cell) != n):
-                    self.scene.removeItem(level.tiles.pop(cell))
+                    self._remove(level.tiles.pop(cell))
         on_base = sum(1 for cell in wanted if self._shown(cell) < 0)
         self.far = on_base > PIECES_MAX
         if self.whole is not None:
@@ -235,14 +285,19 @@ class WorldArt:
         self._fade_cities(zone, dt)
 
     def _shown(self, cell: tuple[int, int]) -> int:
-        """The level whose picture the cell shows: the wanted one once loaded, else the finest loaded (-1: base)."""
+        """The level whose picture the cell shows: the wanted one once loaded (and ready), else the finest that
+        is (-1: base)."""
         want = self.wanted.get(cell, -1)
-        if want >= 0 and cell in self.levels[want].tiles:
+        if want >= 0 and self._usable(want, cell):
             return want
         for n in range(len(self.levels) - 1, -1, -1):
-            if cell in self.levels[n].tiles:
+            if self._usable(n, cell):
                 return n
         return -1
+
+    def _usable(self, n: int, cell: tuple[int, int]) -> bool:
+        item = self.levels[n].tiles.get(cell)
+        return item is not None and getattr(item, "ready", True)
 
     def _show(self, cell: tuple[int, int]) -> None:
         shown = self._shown(cell)
@@ -260,21 +315,33 @@ class WorldArt:
             return
         path = level.path(cell)
         if self.loader is None:
-            self._add_tile(n, cell, QImage(str(path)))
+            self._add_tile(n, cell, decode(str(path), shrink=level.shrink))
         else:
             level.pending.add(cell)
             self.loader.request(str(path), lambda image, n=n, cell=cell: self._loaded(n, cell, image),
-                                convert=QImage.Format.Format_RGBA8888 if self.gpu else None)
+                                convert=QImage.Format.Format_RGBA8888 if self.gpu else None, shrink=level.shrink)
 
     def _loaded(self, n: int, cell: tuple[int, int], image: QImage | None) -> None:
         self.levels[n].pending.discard(cell)
         if self.wanted.get(cell) == n and cell not in self.levels[n].tiles:
             self._add_tile(n, cell, image)
-            self._show(cell)
-            # the coarser picture it replaces is no longer needed
+            self._settle(n, cell)
+
+    def _ready(self, item) -> None:
+        """A tile is complete on the graphics card (or its texture was let go: not ready, to be sent again)."""
+        if item.tag is not None:
+            n, cell = item.tag
+            if self.levels[n].tiles.get(cell) is item:
+                self._settle(n, cell)
+
+    def _settle(self, n: int, cell: tuple[int, int]) -> None:
+        """Shows the cell's picture; with its tile of level n showing, the picture it replaces is no longer
+        needed."""
+        self._show(cell)
+        if self.wanted.get(cell) == n and self._shown(cell) == n:
             for m, level in enumerate(self.levels):
                 if m != n and cell in level.tiles:
-                    self.scene.removeItem(level.tiles.pop(cell))
+                    self._remove(level.tiles.pop(cell))
 
     def _add_tile(self, n: int, cell: tuple[int, int], image: QImage | None) -> None:
         level = self.levels[n]
@@ -282,9 +349,9 @@ class WorldArt:
             level.known.discard(cell)
             return
         unit = map_art.TILE_UNITS
-        item = self._picture(image if self.gpu else QPixmap.fromImage(image))
+        item = self._picture(image if self.gpu else QPixmap.fromImage(image), (n, cell))
         item.setScale(1 / level.px)
-        margin = map_art.TILE_MARGIN / level.px
+        margin = map_art.TILE_MARGIN / (level.px * level.shrink)
         item.setPos(cell[0] * unit - margin, cell[1] * unit - margin)
         item.setZValue(Z_TILES + n * 0.01)
         level.tiles[cell] = item

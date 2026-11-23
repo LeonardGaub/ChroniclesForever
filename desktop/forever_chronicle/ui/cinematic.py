@@ -514,6 +514,9 @@ class CinematicWindow(QWidget):
         self.world_cut = False              # the camera jumped: city maps show or go at once, without fading
         self.route_item: RouteItem | None = None
         self.pins: PinsItem | None = None
+        # Maps shown before, kept for coming back to them (an island in the sky and back, a jump on the
+        # timeline): map -> (route, pins, the world's pictures if they can be kept). See _reset_scene.
+        self._kept: dict[int, tuple[RouteItem, PinsItem, WorldArt | None]] = {}
         self.camera: QPointF | None = None
         self.last_head: QPointF | None = None
         self.zoom = 1.0                     # dynamic zoom, a share of ZOOM
@@ -737,8 +740,9 @@ class CinematicWindow(QWidget):
         self.sound.music.stop()
         self.sound.ambience.want(None)
         self.sound.wind.want(None)
-        if self.route_item is not None:
-            self.route_item.release()               # (its layers' pictures are large)
+        for route_item in [self.route_item] + [kept[0] for kept in self._kept.values()]:
+            if route_item is not None:
+                route_item.release()                # (its layers' pictures are large)
         super().closeEvent(event)
 
     def resizeEvent(self, event) -> None:
@@ -1585,13 +1589,24 @@ class CinematicWindow(QWidget):
         self._fill_scene(view, fade)
 
     def _reset_scene(self) -> QGraphicsScene:
-        """The view's scene, emptied (the markers are kept across maps; clear() would delete them)."""
+        """The view's scene, emptied. The markers are kept across maps (clear() would delete them). So are the
+        route and the pins of the map left, and the world's pictures where the graphics card draws them, for when
+        the replay comes back to it (_fill_scene, _show_world): making a long journey's route anew held the
+        replay for one to two seconds at every return from an island in the sky (2026-11-16)."""
         scene = self.view.scene()
-        for item in [self.marker] + [mark[2] for mark in self.companion_marks]:
+        keep = [self.marker] + [mark[2] for mark in self.companion_marks]
+        if self.view_map is not None and self.route_item is not None and self.pins is not None:
+            world = self.world if self.view_map == maps.WORLD and self.world and self.world.keepable else None
+            self.route_item.rest()
+            self.pins.clear_bursts()
+            self._kept[self.view_map] = (self.route_item, self.pins, world)
+            keep += [self.route_item, self.pins]
+            if world is not None:
+                world.detach()
+        for item in keep:
             if item.scene() is scene:
                 scene.removeItem(item)
-        if self.route_item is not None and self.route_item.gpu is not None:
-            self.route_item.gpu.forget()            # (its buffers on the graphics card)
+        self.route_item = self.pins = None
         scene.clear()
         self.view.scene_cleared()
         return scene
@@ -1599,14 +1614,19 @@ class CinematicWindow(QWidget):
     def _fill_scene(self, view: int, fade: bool) -> None:
         """The route, pins, marker and light on the new map art; the camera starts over (fade: in from black)."""
         scene = self.view.scene()
-        self.route_item = RouteItem(self.route.segments(view, self.start, self.end), self.colors, self.ghost_spans)
-        if self.view.gpu:
-            self.route_item.use_gpu()           # all of it each frame on the graphics card, no layers
-        elif not self.exporting:                # the video export has no time between frames: it draws within them
-            self.route_item.idle = True
-            self.route_item.on_painted = self._route_painted
+        kept = self._kept.pop(view, None)
+        if kept is not None:                    # shown before: its route and pins as they were
+            self.route_item, self.pins = kept[0], kept[1]
+        else:
+            self.route_item = RouteItem(self.route.segments(view, self.start, self.end), self.colors,
+                                        self.ghost_spans)
+            if self.view.gpu:
+                self.route_item.use_gpu()       # all of it each frame on the graphics card, no layers
+            elif not self.exporting:            # the video export has no time between frames: it draws within them
+                self.route_item.idle = True
+                self.route_item.on_painted = self._route_painted
+            self.pins = PinsItem(self._pins_for(view))
         self.view.add(self.route_item)
-        self.pins = PinsItem(self._pins_for(view))
         self.view.add(self.pins)
         self.view.add(self.marker)
         for _, _, item in self.companion_marks:
@@ -1627,14 +1647,19 @@ class CinematicWindow(QWidget):
         self.zone_now = None
         self.frame_size = None
         self.view.set_world_rect(QRectF(-W, -H, 3 * W, 3 * H))   # room to centre anywhere
-        self.world = WorldArt(scene, background=not self.exporting, gpu=self.view.gpu, root=self.view.root())
-        cities = {r.map_id for r in self.route.zone_runs(self.start, self.end) if r.map_id in maps.CITIES}
-        for city in sorted(cities):
-            rect = maps.world_rect(city, self.route.map_infos)
-            pixmap = self._soft_pixmap(city)
-            if rect is not None and pixmap is not None:
-                self.world.add_city(city, pixmap, QRectF(rect[0] * W, rect[1] * H, (rect[2] - rect[0]) * W,
-                                                   (rect[3] - rect[1]) * H))
+        kept = self._kept.get(maps.WORLD)
+        if kept is not None and kept[2] is not None:    # shown before: its pictures back on the scene
+            self.world = kept[2]
+            self.world.attach(self.view.root())
+        else:
+            self.world = WorldArt(scene, background=not self.exporting, gpu=self.view.gpu, root=self.view.root())
+            cities = {r.map_id for r in self.route.zone_runs(self.start, self.end) if r.map_id in maps.CITIES}
+            for city in sorted(cities):
+                rect = maps.world_rect(city, self.route.map_infos)
+                pixmap = self._soft_pixmap(city)
+                if rect is not None and pixmap is not None:
+                    self.world.add_city(city, pixmap, QRectF(rect[0] * W, rect[1] * H, (rect[2] - rect[0]) * W,
+                                                       (rect[3] - rect[1]) * H))
         self._fill_scene(maps.WORLD, fade)
 
     def _after_break(self, point) -> bool:

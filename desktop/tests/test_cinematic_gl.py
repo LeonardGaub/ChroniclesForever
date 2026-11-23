@@ -9,7 +9,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPointF, QRectF  # noqa: E402
-from PySide6.QtGui import QColor, QTransform  # noqa: E402
+from PySide6.QtGui import QColor, QImage, QPainter, QTransform  # noqa: E402
 
 from forever_chronicle.domain import maps  # noqa: E402
 from forever_chronicle.domain.cinematic import Levels  # noqa: E402
@@ -79,3 +79,103 @@ def test_pins_near_the_view_are_those_a_full_look_finds(app):
     item.tick(0.1)
     assert item.clock - item.born[150] == pytest.approx(0.1)
     assert item.clock - item.born[50] > 0.1
+
+
+def test_corpse_run_lines_whatever_the_spans_order_or_overlap(app):
+    walk = SimpleNamespace(taxi=False, points=[(10 * i, 0.1 + 0.005 * i, 0.2) for i in range(100)])
+    spans = [(250, 400), (100, 300), (120, 130), (700, 700), (905, 910)]
+    item = RouteItem([walk], RouteColors("plain", Levels([]), []), ghost_spans=spans)
+    times, _, _, _, colors = item.segs[0]
+    assert [c == GHOST_COLOR for c in colors[1:]] == [any(a < t <= b for a, b in spans) for t in times[1:]]
+    assert sum(c == GHOST_COLOR for c in colors[1:]) == 31         # 110..400, and 910
+
+
+def test_map_pictures_are_drawn_by_one_item_lowest_first(app):
+    def picture(color, x, z, visible=True):
+        image = QImage(10, 10, QImage.Format.Format_RGBA8888)
+        image.fill(QColor(color))
+        p = cinematic_gl.MapPicture(image)
+        p.setPos(x, 0)
+        p.setZValue(z)
+        p.setVisible(visible)
+        return p
+
+    batch = cinematic_gl.MapBatch(QRectF(0, 0, 100, 100))
+    red, blue, green = picture("red", 0, 0.0), picture("blue", 5, 1.0), picture("green", 0, 0.5, visible=False)
+    far = picture("white", 500, 0.0)                           # outside the view: left out when drawing
+    for p in (red, blue, green, far):
+        batch.add(p)
+    assert batch.order() == [red, far, blue], "the visible ones, lowest first, equals in the order added"
+
+    def drawn():
+        target = QImage(40, 10, QImage.Format.Format_RGB32)
+        target.fill(QColor("black"))
+        painter = QPainter(target)
+        batch.paint(painter, None)                             # (on the processor here: the same pictures and order)
+        painter.end()
+        return [target.pixelColor(x, 5).name() for x in (2, 7, 12, 20)]
+
+    assert drawn() == ["#ff0000", "#0000ff", "#0000ff", "#000000"]
+    green.show()
+    blue.setZValue(-1.0)
+    assert batch.order() == [blue, red, far, green] and drawn() == ["#008000", "#008000", "#0000ff", "#000000"]
+    green.setScale(0.5)                                        # (half the size: 5 px a side)
+    assert green.box == (0, 0, 5, 5) and drawn()[:2] == ["#ff0000", "#ff0000"]
+    batch.remove(red)
+    assert red.batch is None and batch.order() == [blue, far, green]
+    batch.remove(red)                                          # (twice does no harm)
+    assert drawn() == ["#000000", "#0000ff", "#0000ff", "#000000"]
+
+
+def test_waiting_map_pictures_are_sent_a_share_each_frame_nearest_first(app, monkeypatch):
+    """A waiting picture's pixels go to the graphics card a share each frame: the one begun first, then the one
+    nearest the middle of the view; pictures asked for ahead only when none waits."""
+    class Card:                                                # (stands in for the context's textures)
+        def __init__(self):
+            self.rows = {}
+            self.log = []
+
+        def send(self, picture, budget):
+            done = self.rows.get(picture, 0)
+            line = picture.width * 4
+            rows = min(picture.height - done, max(1, int(budget // line)))
+            self.rows[picture] = done + rows
+            self.log.append((picture.tag, rows))
+            return rows * line
+
+        def filled(self, picture):
+            return self.rows.get(picture, 0) >= picture.height
+
+    def picture(tag, x, waits=True):
+        image = QImage(100, 100, QImage.Format.Format_RGBA8888)
+        p = cinematic_gl.MapPicture(image, waits=waits, tag=tag)
+        p.setPos(x, 0)
+        return p
+
+    monkeypatch.setattr(cinematic_gl, "SEND_RATE", 60 * 100 * 4 * 60)       # 60 rows of these in a frame at 60
+    batch = cinematic_gl.MapBatch(QRectF(0, 0, 1000, 100))
+    ready = []
+    batch.on_ready = lambda p: ready.append(p.tag)
+    far, near = picture("far", 800), picture("near", 420)
+    plain, base = picture("plain", 0, False), picture("base", 0, False)
+    for p in (far, near, plain, base):
+        batch.add(p)
+    batch.send_ahead(base)
+    assert list(batch.loading) == [far, near] and not far.ready and plain.ready and base.ready
+    card = Card()
+    batch._send(card, 500, 50, 1 / 60)
+    assert card.log == [("near", 60)] and ready == []
+    batch._send(card, 900, 50, 1 / 60)                        # the view moved on: the one begun is finished first
+    assert card.log[1:] == [("near", 40), ("far", 20)] and ready == ["near"] and near.ready
+    batch._send(card, 900, 50, 1.0)                           # a slow frame gets no more than one at 30 a second
+    assert card.log[3:] == [("far", 80), ("base", 40)] and ready == ["near", "far"] and not batch.loading
+    late = picture("late", 100)
+    batch.add(late)
+    batch._send(card, 500, 50, 1 / 60)                        # one waits again: before the one sent ahead
+    assert card.log[5:] == [("late", 60)]
+    batch.remove(late)                                        # gone before it was complete: nothing more of it
+    batch._send(card, 500, 50, 1 / 60)
+    assert card.log[6:] == [("base", 60)] and not batch.ahead and ready == ["near", "far"]
+    batch.lost(base)                                          # its texture was let go: ahead again
+    batch.lost(near)
+    assert list(batch.ahead) == [base] and list(batch.loading) == [near] and not near.ready and ready[-1] == "near"

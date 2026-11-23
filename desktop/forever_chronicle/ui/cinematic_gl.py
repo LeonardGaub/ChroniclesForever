@@ -5,7 +5,11 @@ sends to the graphics card too.
 Drawn natively (2026-11-15, the replay at 10x stayed at 9-18 frames a second at 4K drawn by the processor):
 - Map pictures (MapPicture): each a texture with mipmaps, kept while drawn (TextureCache). Qt's own texture cache
   holds 256 MB, less than a 4K view of the detailed map needs (a tile at 40 px a world unit is 6.6 MB, the base
-  43 MB), so it uploaded the pictures again every frame.
+  43 MB), so it uploaded the pictures again every frame. All of them are drawn by one scene item (MapBatch).
+  New pixels cost the frame about 3 ms a megabyte, however they are sent (measured 2026-11-16 on a GeForce RTX
+  3060: all at once or in bands, from a buffer, from a second thread and context, RGB or BGRA, with or without
+  mipmaps; only fewer bytes help). So tiles are sent a share each frame (SEND_RATE), those nearest the middle of
+  the view first, and shown once complete; a coarser picture shows meanwhile (world_art).
 - The route (RouteGL): every line of the range in one buffer on the graphics card, drawn whole each frame in four
   passes (glow, glow core, outlines, lines), each line a capsule (a quad with round ends) at screen width. Its style
   (old route, the trail's steps, the glow, moving dashes on flight paths, the corpse run's dots) is worked out per
@@ -23,6 +27,7 @@ from __future__ import annotations
 
 import math
 import os
+import time
 from contextlib import contextmanager
 
 from PySide6.QtCore import QRectF
@@ -39,6 +44,9 @@ SAMPLES = int(os.environ.get("FC_GL_SAMPLES", "8"))               # multisamplin
 TEXTURE_BUDGET = 900 << 20 # bytes of map textures kept; beyond it the least recently drawn go first ...
 TEXTURE_IDLE = 600         # ... and any not drawn for this many frames
 MIP_BIAS = -0.5            # map pictures a little sharper than plain mipmapping (as crisp as QPainter's drawing)
+SEND_RATE = int(os.environ.get("FC_GL_SEND", "60")) << 20   # bytes a second of waiting map pictures sent to the
+                           # graphics card (60 MB: 3 ms of a frame at 60 frames a second)
+SEND_FRAME = (1 / 120, 1 / 30)   # ... for a frame of at least and at most this long (a slow frame gets no more)
 # GL constants (PySide's functions take plain ints)
 GL_TRIANGLES, GL_TRIANGLE_STRIP = 0x0004, 0x0005
 GL_FLOAT = 0x1406
@@ -279,6 +287,7 @@ class _Resources:
             return p
 
         self.picture = program(PICTURE_VS, PICTURE_FS)
+        self.picture_rect = self.picture.uniformLocation("u_rect")
         self.fill = program(FILL_VS, FILL_FS)
         self.grey = program(FILL_VS, GREY_FS)
         self.route = program(ROUTE_VS, ROUTE_FS)
@@ -302,50 +311,98 @@ class _Resources:
         self.picture.setAttributeBuffer(0, GL_FLOAT, 0, 2, 0)    # (PySide's glVertexAttribPointer takes no offsets)
         self.quad.release()
         self.quad_vao.release()
-        self.textures: dict[int, list] = {}         # image cacheKey -> [texture, last frame drawn, bytes]
+        # image cacheKey -> [texture, last frame drawn, bytes, rows of pixels sent, its MapPicture]
+        self.textures: dict[int, list] = {}
         self.texture_bytes = 0
         self.grey_target = None                     # (QOpenGLFramebufferObject) the picture copied for the grey pass
         self.routes: dict[int, object] = {}         # id(RouteGL) -> its buffers in this context
         self.trash: list = []                       # buffers of routes let go, destroyed when next current
 
-    def texture(self, image: QImage):
+    def send(self, picture: MapPicture, budget: float) -> int:
+        """Sends up to budget bytes of the picture's pixels (whole rows, one at least) to its texture, made at
+        the first call. Returns the bytes sent: 0 once all are there (filled)."""
         from PySide6.QtOpenGL import QOpenGLTexture
-        key = image.cacheKey()
-        entry = self.textures.get(key)
+        image = picture.image
+        width, height = image.width(), image.height()
+        entry = self.textures.get(picture.key)
         if entry is None:
-            if image.format() != QImage.Format.Format_RGBA8888:
-                image = image.convertToFormat(QImage.Format.Format_RGBA8888)
-            texture = QOpenGLTexture(image, QOpenGLTexture.MipMapGeneration.GenerateMipMaps)
+            texture = QOpenGLTexture(QOpenGLTexture.Target.Target2D)
+            texture.setFormat(QOpenGLTexture.TextureFormat.RGBA8_UNorm)
+            texture.setSize(width, height)
+            texture.setMipLevels(texture.maximumMipLevels())
+            texture.allocateStorage(QOpenGLTexture.PixelFormat.RGBA, QOpenGLTexture.PixelType.UInt8)
             texture.setMinMagFilters(QOpenGLTexture.Filter.LinearMipMapLinear, QOpenGLTexture.Filter.Linear)
             texture.setWrapMode(QOpenGLTexture.WrapMode.ClampToEdge)
             texture.setLevelofDetailBias(MIP_BIAS)
-            size = image.width() * image.height() * 4 * 4 // 3
-            entry = self.textures[key] = [texture, self.frame, size]
+            size = width * height * 4 * 4 // 3
+            entry = self.textures[picture.key] = [texture, self.frame, size, 0, picture]
             self.texture_bytes += size
+        texture, done = entry[0], entry[3]
+        if done >= height:
+            return 0
+        line = image.bytesPerLine()                  # (RGBA8888: four bytes a pixel, no padding)
+        rows = min(height - done, max(1, int(min(budget, 1 << 40) // line)))
+        data = image.constBits()[done * line:(done + rows) * line]
+        texture.setData(0, done, 0, width, rows, 1, 0, QOpenGLTexture.PixelFormat.RGBA,
+                        QOpenGLTexture.PixelType.UInt8, data)
+        entry[3] = done + rows
+        if entry[3] >= height:
+            texture.generateMipMaps()
+        return rows * line
+
+    def filled(self, picture: MapPicture) -> bool:
+        entry = self.textures.get(picture.key)
+        return entry is not None and entry[3] >= picture.height
+
+    def texture(self, picture: MapPicture):
+        """The picture's texture to draw with: what it lacks of its pixels is sent now."""
+        entry = self.textures.get(picture.key)
+        if entry is None or entry[3] < picture.height:
+            self.send(picture, math.inf)
+            entry = self.textures[picture.key]
         entry[1] = self.frame
         return entry[0]
 
+    def drop(self, key: int, gone: bool = False) -> None:
+        """Lets go of a picture's texture (gone: the picture is no more; otherwise its batch hears of the loss)."""
+        entry = self.textures.pop(key, None)
+        if entry is None:
+            return
+        entry[0].destroy()
+        self.texture_bytes -= entry[2]
+        picture = entry[4]
+        if not gone and picture.batch is not None:
+            picture.batch.lost(picture)
+
+    def _last(self, entry: list) -> int:
+        """The frame the texture was last of use: drawn, or its picture lying in a batch that was drawn (pictures
+        beside the view, and those not shown yet, are kept as long as the map is)."""
+        batch = entry[4].batch
+        if batch is not None and batch.drawn_by is self:
+            return max(entry[1], batch.drawn_at)
+        return entry[1]
+
     def new_frame(self) -> None:
-        """Lets go of textures not drawn for a while, and of the least recently drawn over the budget."""
+        """Lets go of textures of no use for a while (those of a map kept while another shows), and of the least
+        recently drawn over the budget."""
         self.frame += 1
         while self.trash:
             self.trash.pop().destroy()
         if self.frame % 30:
             return
-        old = [(e[1], k) for k, e in self.textures.items() if self.frame - e[1] > TEXTURE_IDLE]
+        old = [(self._last(e), k) for k, e in self.textures.items() if self.frame - self._last(e) > TEXTURE_IDLE]
         if self.texture_bytes > TEXTURE_BUDGET:
             old = sorted((e[1], k) for k, e in self.textures.items() if self.frame - e[1] > 2)
-        for _, key in old:
-            if self.texture_bytes <= TEXTURE_BUDGET and self.frame - self.textures[key][1] <= TEXTURE_IDLE:
+        for last, key in old:
+            if self.texture_bytes <= TEXTURE_BUDGET and self.frame - last <= TEXTURE_IDLE:
                 break
-            texture, _, size = self.textures.pop(key)
-            texture.destroy()
-            self.texture_bytes -= size
+            self.drop(key)
 
     def release(self) -> None:
-        for texture, _, _ in self.textures.values():
-            texture.destroy()
+        for entry in self.textures.values():
+            entry[0].destroy()
         self.textures.clear()
+        self.texture_bytes = 0
         for buffers in list(self.routes.values()) + self.trash:
             buffers.destroy()
         self.routes.clear()
@@ -406,30 +463,192 @@ def gpu_image(image: QImage) -> QImage:
     return image.convertToFormat(QImage.Format.Format_RGBA8888)
 
 
-class MapPicture(QGraphicsItem):
+class MapPicture:
     """A picture of the map (QGraphicsPixmapItem's place on the graphics card): a texture with mipmaps, drawn
-    smooth. Position, scale, opacity and visibility as any item."""
+    smooth by the MapBatch it lies in. Position, scale, stacking and visibility are set as an item's are, but it
+    is no item: a scene item per picture meant a switch from QPainter to OpenGL and back for each (0.1 ms; a
+    flight seen from high up shows 200 and more).
 
-    def __init__(self, image: QImage):
-        super().__init__()
+    waits: its pixels go to the graphics card a share each frame (MapBatch), and it is `ready` once all are
+    there; its owner keeps it hidden until then (the batch tells it: on_ready). Others are sent whole when first
+    drawn (small ones, and what has nothing coarser to show meanwhile).
+    tag: the owner's note (world_art: the tile's level and cell)."""
+
+    __slots__ = ("image", "key", "width", "height", "x", "y", "scale", "z", "visible", "batch", "box", "waits",
+                 "ready", "tag")
+
+    def __init__(self, image: QImage, waits: bool = False, tag=None):
         self.image = image if image.format() == QImage.Format.Format_RGBA8888 else gpu_image(image)
-        self.rect = QRectF(0, 0, image.width(), image.height())
+        self.key = self.image.cacheKey()
+        self.width, self.height = image.width(), image.height()
+        self.x = self.y = self.z = 0.0
+        self.scale = 1.0
+        self.visible = True
+        self.batch: MapBatch | None = None
+        self.box = (0.0, 0.0, float(self.width), float(self.height))    # left, top, width, height (the batch's units)
+        self.waits = waits
+        self.ready = not waits
+        self.tag = tag
+
+    def _placed(self) -> None:
+        self.box = (self.x, self.y, self.width * self.scale, self.height * self.scale)
+
+    def setPos(self, x: float, y: float) -> None:
+        self.x, self.y = x, y
+        self._placed()
+
+    def setScale(self, scale: float) -> None:
+        self.scale = scale
+        self._placed()
+
+    def setZValue(self, z: float) -> None:
+        if z != self.z:
+            self.z = z
+            if self.batch is not None:
+                self.batch.changed()
+
+    def setVisible(self, visible: bool) -> None:
+        if visible != self.visible:
+            self.visible = visible
+            if self.batch is not None:
+                self.batch.changed()
+
+    def hide(self) -> None:
+        self.setVisible(False)
+
+    def show(self) -> None:
+        self.setVisible(True)
+
+    def isVisible(self) -> bool:
+        return self.visible
+
+
+class MapBatch(QGraphicsItem):
+    """The map's pictures (MapPicture) as one item on the scene, drawn in one go, lowest first (pictures of one
+    height in the order they were added, as items are); those outside the view are left out.
+
+    Before it draws, it sends the frame's share of the waiting pictures' pixels (loading): the one begun first,
+    then the nearest to the middle of the view. With none waiting, the share goes to the pictures to be sent
+    ahead of their first drawing (send_ahead). on_ready(picture) is called when a waiting picture is complete,
+    and again should its texture be let go (it is not ready then, and is sent anew)."""
+
+    def __init__(self, rect: QRectF):
+        """rect: the area pictures may lie in (the item's bounding rectangle)."""
+        super().__init__()
+        self.rect = QRectF(rect)
+        self.pictures: dict[MapPicture, None] = {}
+        self._order: list[MapPicture] | None = None     # the visible ones as drawn (None: to be sorted anew)
+        self.loading: dict[MapPicture, None] = {}       # waiting pictures not complete on the graphics card
+        self.ahead: dict[MapPicture, None] = {}         # sent when none waits, before they are first drawn
+        self.early: set[MapPicture] = set()             # (all that were asked for ahead: sent anew if lost)
+        self.on_ready = None                            # called with a waiting picture once it is complete
+        self._sending: MapPicture | None = None
+        self._dropped: list[int] = []                   # removed pictures' keys: their textures go at the next frame
+        self.drawn_by: _Resources | None = None         # the context that drew it last, and its frame then
+        self.drawn_at = 0
+        self._sent_at: float | None = None
+
+    def add(self, picture: MapPicture) -> None:
+        picture.batch = self
+        self.pictures[picture] = None
+        if picture.waits and not picture.ready:
+            self.loading[picture] = None
+        self.changed()
+
+    def remove(self, picture: MapPicture) -> None:
+        if self.pictures.pop(picture, 0) is None:
+            picture.batch = None
+            self.loading.pop(picture, None)
+            self.ahead.pop(picture, None)
+            self.early.discard(picture)
+            self._dropped.append(picture.key)
+            self.changed()
+
+    def send_ahead(self, picture: MapPicture) -> None:
+        """A picture of the batch that does not wait (drawn before it is complete, the rest is sent then at once)
+        is sent in frames with nothing else to send: a big one that shows suddenly (the whole world's base)."""
+        self.early.add(picture)
+        self.ahead[picture] = None
+
+    def lost(self, picture: MapPicture) -> None:
+        """The picture's texture was let go: it is sent again as it was the first time."""
+        if picture.waits:
+            picture.ready = False
+            self.loading[picture] = None
+            if self.on_ready is not None:
+                self.on_ready(picture)               # (no longer ready: the owner shows something else)
+        elif picture in self.early:
+            self.ahead[picture] = None
+
+    def changed(self) -> None:
+        self._order = None
+        self.update()
+
+    def order(self) -> list[MapPicture]:
+        if self._order is None:
+            self._order = sorted((p for p in self.pictures if p.visible), key=lambda p: p.z)   # (a stable sort)
+        return self._order
 
     def boundingRect(self) -> QRectF:
         return self.rect
 
+    def _complete(self, picture: MapPicture) -> None:
+        self.loading.pop(picture, None)
+        picture.ready = True
+        if self.on_ready is not None:
+            self.on_ready(picture)
+
+    def _send(self, res: _Resources, x: float, y: float, seconds: float) -> None:
+        """The frame's share of pixels for the waiting pictures (x, y: the middle of the view; seconds: since
+        the last frame)."""
+        budget = SEND_RATE * min(SEND_FRAME[1], max(SEND_FRAME[0], seconds))
+        while budget > 0:
+            if self.loading:
+                picture = self._sending
+                if picture not in self.loading:
+                    picture = min(self.loading, key=lambda p: abs(p.box[0] + p.box[2] / 2 - x)
+                                  + abs(p.box[1] + p.box[3] / 2 - y))
+                    self._sending = picture
+            elif self.ahead:
+                picture = next(iter(self.ahead))
+            else:
+                return
+            budget -= res.send(picture, budget)
+            if res.filled(picture):
+                self.ahead.pop(picture, None)
+                if picture in self.loading:
+                    self._complete(picture)
+
     def paint(self, painter: QPainter, option, widget=None) -> None:
+        to_device = painter.combinedTransform()
+        inverse, ok = to_device.inverted()
+        seen = inverse.mapRect(QRectF(painter.viewport())) if ok else self.rect
+        left, top, right, bottom = seen.left(), seen.top(), seen.right(), seen.bottom()
         if not on_gpu(painter):
+            for picture in list(self.loading):       # (nothing to send: the processor draws the pictures themselves)
+                self._complete(picture)
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-            painter.drawImage(self.rect, self.image)
+            for picture in self.order():
+                x, y, w, h = picture.box
+                if x <= right and y <= bottom and x + w >= left and y + h >= top:
+                    painter.drawImage(QRectF(x, y, w, h), picture.image)
             return
-        row0, row1, size, _ = _device(painter)
+        row0, row1, size, _ = _device(painter, to_device)
         opacity = painter.opacity()
         with native(painter) as res:
             if res is None:
                 return
+            now = time.perf_counter()
+            seconds = now - self._sent_at if self._sent_at is not None and self.drawn_by is res else 0.0
+            self._sent_at = now
+            self.drawn_by, self.drawn_at = res, res.frame
+            for key in self._dropped:
+                res.drop(key, gone=True)
+            self._dropped.clear()
+            if self.loading or self.ahead:
+                self._send(res, (left + right) / 2, (top + bottom) / 2, seconds)
+            order = self.order()                     # (after sending: a picture now complete may show at once)
             gl = res.gl
-            texture = res.texture(self.image)
             gl.glEnable(GL_BLEND)
             gl.glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
             p = res.picture
@@ -437,15 +656,20 @@ class MapPicture(QGraphicsItem):
             p.setUniformValue("u_row0", row0)
             p.setUniformValue("u_row1", row1)
             p.setUniformValue("u_size", size)
-            p.setUniformValue("u_rect", QVector4D(self.rect.x(), self.rect.y(), self.rect.width(), self.rect.height()))
             p.setUniformValue1f("u_opacity", opacity)
             p.setUniformValue1i("u_texture", 0)
             gl.glActiveTexture(GL_TEXTURE0)
-            texture.bind()
             res.quad_vao.bind()
-            gl.glDrawArrays(GL_TRIANGLE_STRIP, 0, 4)
+            rect_at = res.picture_rect
+            for picture in order:
+                x, y, w, h = picture.box
+                if x > right or y > bottom or x + w < left or y + h < top:
+                    continue
+                res.texture(picture).bind()
+                gl.glUniform4f(rect_at, x, y, w, h)
+                gl.glDrawArrays(GL_TRIANGLE_STRIP, 0, 4)
+            gl.glBindTexture(GL_TEXTURE_2D, 0)
             res.quad_vao.release()
-            texture.release()
             p.release()
 
 

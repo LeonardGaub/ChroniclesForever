@@ -1,7 +1,8 @@
 """Pictures decoded off the main thread, so screenshots (4K JPEGs, ~15 ms each) and map tiles never stall the window
 or the cinematic mode.
 
-decode() reads a picture as a QImage, optionally scaled while reading (JPEG decodes at a reduced size directly).
+decode() reads a picture as a QImage, optionally scaled while reading (JPEG decodes at a reduced size directly:
+half the size in about a third of the time).
 ImageLoader runs decode() in a few worker threads and hands each result to its callback on the main thread.
 QPixmap may only be made on the main thread, so callbacks get a QImage (None if the file could not be read).
 """
@@ -18,13 +19,18 @@ from PySide6.QtGui import QImage, QImageReader
 THREADS = 2
 
 
-def decode(path: str | None, size: QSize | None = None, fill: bool = False) -> QImage | None:
-    """The picture at path, scaled to fit inside size (with fill: to cover it); None if it cannot be read.
-    Safe in any thread."""
+def decode(path: str | None, size: QSize | None = None, fill: bool = False, shrink: int = 1) -> QImage | None:
+    """The picture at path, scaled to fit inside size (with fill: to cover it), or at 1/shrink of its width and
+    height (rounded up); None if it cannot be read. Safe in any thread."""
     if not path:
         return None
     reader = QImageReader(str(path))
-    if size is not None:
+    if shrink > 1:
+        full = reader.size()
+        if not full.isValid():
+            return None
+        reader.setScaledSize(QSize(-(-full.width() // shrink), -(-full.height() // shrink)))
+    elif size is not None:
         full = reader.size()
         if not full.isValid():
             return None
@@ -62,15 +68,16 @@ class ImageLoader(QObject):
         return len(self._callbacks)
 
     def request(self, path: str, callback: Callable[[QImage | None], None], size: QSize | None = None,
-                fill: bool = False, convert: QImage.Format | None = None) -> None:
-        """convert: the picture is handed over in this format (converted in the worker too)."""
+                fill: bool = False, convert: QImage.Format | None = None, shrink: int = 1) -> None:
+        """size, fill, shrink: as decode(). convert: the picture is handed over in this format (converted in
+        the worker too)."""
         self._ticket += 1
         ticket, generation = self._ticket, self._generation
         self._callbacks[ticket] = callback
 
         def work() -> None:
             try:
-                image = decode(path, size, fill)
+                image = decode(path, size, fill, shrink)
                 if image is not None and convert is not None and image.format() != convert:
                     image = image.convertToFormat(convert)
             except Exception:  # a broken file must not lose the callback slot

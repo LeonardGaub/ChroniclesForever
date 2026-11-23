@@ -120,8 +120,33 @@ were written at the time (older entries may describe things that changed later).
    Measured full screen at 4K, 10x, WoW open in the background (GPU still ~99% busy from WoW): 60% of the
    journey 11.6 -> 28.9 fps, 95% 15.7 -> 32.1 fps; frames over 50 ms 69 -> 39 and 99 -> 30 per 12 s. Python's
    share of a frame is ~8 ms; the rest is waiting on the GPU / vsync (frames land every second vblank). Not yet
-   measured with WoW closed. Ideas left: tick from `frameSwapped` instead of a timer, MSAA 8 -> 4, fewer route
-   instances far out (LOD).
+   measured with WoW closed.
+   Second pass on 2026-11-16 (docs/History.md, "Cinematic: the moments that dropped frames"), measured second by
+   second in a hidden 4K-sized window while WoW ran in front: plain playback at 10x already held 58-60 fps; the
+   drops were moments. Fixed: overlays were drawn twice (the off-screen stage painted itself too; a big
+   screenshot 6-16 -> 48-60 fps, a title 23-53 -> 45-61), all map pictures are one scene item
+   (`cinematic_gl.MapBatch`: 4.5 -> 0.7 ms a frame at a wide view), a map left is kept for coming back
+   (`CinematicWindow._kept`: 1.2-2.4 s -> under 0.1 s), a burst's rising light is a baked picture (9 gradient
+   lines cost ~25 ms a frame at a teleport's start and end).
+   Foreground run the same day (full screen on the 4K screen, 10x, WoW open behind, 80 s: 45 s from 60% of the
+   journey, 35 s from 95%): 53.3 fps over all; plain playback 56.8, titles 56.8, the big screenshot 57.5,
+   flights 36.3 (their worst seconds 11-13 fps, 15 frames over 100 ms, the longest 320 ms). So flights were what
+   was left.
+   Flights, the same evening (docs/History.md, "Cinematic: flights"): the long frames were the graphics card
+   taking in new map pictures. New pixels cost a frame about 3 ms a megabyte whatever way they are sent, and a
+   flight's far view asked for some 240 tiles of 1 MB shown at 0.42 of their size, the dive back in for 20-30
+   of 6.6 MB. Now (a) the 16 px tiles are also a level at half size (`world_art`, HALF_FROM: read at half size,
+   a quarter of the bytes, for 4.6-9.2 screen pixels a world unit), (b) tiles are sent a share each frame, 60 MB
+   a second, nearest the middle of the view first, and shown once complete; the coarser picture stays meanwhile
+   (`cinematic_gl.MapBatch.loading`, `MapPicture.ready`, FC_GL_SEND), (c) the whole world's base (43 MB) is sent
+   ahead in idle frames, (d) a removed tile's texture goes at once. Also: the clouds of a trip to an island in
+   the sky made 180 gradients a frame (9.6 ms); each puff is a picture drawn once now (1.2 ms).
+   Hidden window, paired runs under equal load, 40 s from 60% of the journey: flights 21 -> 28 fps, their worst
+   frame ~600 -> ~120 ms, frames over 100 ms in the stretch 21 -> 5-7; megabytes sent 1250 -> 760. The price:
+   a tile shows 0.4 s (median) to 1.5 s after it is decoded instead of at once.
+   NOT yet measured in the foreground on the 4K screen (ask the user before taking the screen).
+   Also left: the marker's and the bursts' glows still make a new gradient every frame (a burst ~1.7 ms a frame
+   while it lives); the route's 114,000 lines cost the card 3-4 ms a frame at any zoom; tick from `frameSwapped`.
 
 ## Confirmed client facts
 - Install: `C:\Program Files (x86)\World of Warcraft\_forever_\` (`Wow.exe`, flavor `wowf`, client 1.60.1). The beta

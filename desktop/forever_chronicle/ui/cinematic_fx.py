@@ -602,8 +602,17 @@ class RouteItem(QGraphicsItem):
             # Colour of the line from point i-1 to point i: the route's colour where it ends, or the corpse run's.
             line_colors = [None] + [QColor(colors.at(t, seg.taxi)) for t in times[1:]]
             if ghost_spans and not seg.taxi:
+                # (Looked up by the span that began last before the line's end: asking every span for every
+                # line took over a second for a long journey with many deaths.)
+                spans = sorted(ghost_spans)
+                begins = [a for a, _ in spans]
+                ends, latest = [], -math.inf
+                for _, b in spans:                   # the latest end so far: spans may overlap
+                    latest = max(latest, b)
+                    ends.append(latest)
                 for i in range(1, len(times)):
-                    if any(a < times[i] <= b for a, b in ghost_spans):
+                    j = bisect.bisect_left(begins, times[i]) - 1
+                    if j >= 0 and times[i] <= ends[j]:
                         line_colors[i] = GHOST_COLOR
             pts = [QPointF(x * W, y * H) for _, x, y in seg.points]
             runs = self._runs(line_colors)
@@ -936,11 +945,17 @@ class RouteItem(QGraphicsItem):
         self.spare.sort(key=lambda s: -s.used)
         del self.spare[SPARE_LAYERS:]
 
-    def release(self) -> None:
-        """Lets go of all its layers, and of the pictures kept for next ones (the window closes)."""
+    def rest(self) -> None:
+        """Taken off the scene while another map shows (the window keeps it for coming back): lets go of its
+        layers, which belong to the view left. Back on a scene it starts as a new one would, but for its lines."""
         self._drop_next()
         self.layer = self.world_layer = self.fallback = None
-        self.spare, self.prepared = [], []
+        self.spare, self.prepared, self.gap = [], [], []
+        self.last_scale = self.last_center = self._firsts = None
+
+    def release(self) -> None:
+        """Lets go of all its layers, and of the pictures kept for next ones (the window closes)."""
+        self.rest()
         if self.gpu is not None:
             self.gpu.forget()
         release_pictures()
@@ -1738,6 +1753,7 @@ class PinsItem(QGraphicsItem):
         # Pins far off screen are left out before fanning out (a long journey has thousands); those near enough
         # to fan onto the screen or to count for one that does stay in.
         near = screen.adjusted(-3 * PIN_SPRITE, -3 * PIN_SPRITE, 3 * PIN_SPRITE, 3 * PIN_SPRITE)
+        source = QRectF(0, 0, PIN_SPRITE * self._ratio(dpr), PIN_SPRITE * self._ratio(dpr))
         for i in self._near(transform, near):
             pin = self.pins[i]
             p = transform.map(pin.pos)
@@ -1754,13 +1770,9 @@ class PinsItem(QGraphicsItem):
             scale = ease_out_back((self.clock - self.born[i]) / PIN_POP)
             if scale <= 0.01 or not screen.contains(p):
                 continue
-            painter.save()
-            painter.translate(p)
-            painter.scale(scale, scale)
-            half = PIN_SPRITE / 2
-            painter.drawPixmap(QRectF(-half, -half, PIN_SPRITE, PIN_SPRITE), self._sprite(i, pin, dpr),
-                               QRectF(0, 0, PIN_SPRITE * self._ratio(dpr), PIN_SPRITE * self._ratio(dpr)))
-            painter.restore()
+            size = PIN_SPRITE * scale               # (grown about its spot while it pops up)
+            painter.drawPixmap(QRectF(p.x() - size / 2, p.y() - size / 2, size, size), self._sprite(i, pin, dpr),
+                               source)
         for b in self.bursts:
             self._burst(painter, transform.map(b.pos), b)
         painter.restore()
@@ -1927,20 +1939,42 @@ class PinsItem(QGraphicsItem):
         if b.kind in ("revive", "spirit", "teleport", "arrive"):
             # Light rising from the spot: coming back to life (gold), the ghost appearing (pale blue), a teleport.
             painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)
+            painter.setOpacity(fade)
             for i in range(9):
                 dx = (i - 4) * 7 + 3 * math.sin(i * 1.7)
                 rise = ease_out(clamp(x * 1.3 - (i % 3) * 0.08))
                 bottom = p + QPointF(dx, 10 - 30 * rise)
-                top = bottom - QPointF(0, 26 + 34 * rise * (1 - abs(i - 4) / 6))
-                beam = QLinearGradient(bottom, top)
-                beam.setColorAt(0, with_alpha(b.color, 0))
-                beam.setColorAt(0.5, with_alpha(b.color, 200 * fade))
-                beam.setColorAt(1, with_alpha(QColor("white"), 0))
-                pen = QPen(QBrush(beam), 3 if i % 2 else 2)
-                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-                painter.setPen(pen)
-                painter.drawLine(bottom, top)
+                height = 26 + 34 * rise * (1 - abs(i - 4) / 6)
+                width = 3 if i % 2 else 2
+                beam = cls._beam(b.color, width)
+                painter.drawPixmap(QRectF(bottom.x() - width / 2 - 1, bottom.y() - height, width + 2, height), beam,
+                                   QRectF(beam.rect()))
+            painter.setOpacity(1.0)
             painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+
+    _beams: dict[tuple[int, int], QPixmap] = {}
+
+    @classmethod
+    def _beam(cls, color: QColor, width: int) -> QPixmap:
+        """A beam of rising light at full strength, drawn once per colour and width: clear at the foot, the colour
+        in the middle, fading to white at the top, a clear pixel at each side (soft edges when stretched). A frame
+        draws it stretched to the beam's height, at the burst's fading strength. Drawn as a line with a gradient
+        pen instead, each beam had the graphics card's painter make a new gradient every frame: 9 beams, about
+        3 ms each, held the replay at a teleport's start and end (2026-11-16)."""
+        key = (color.rgb(), width)
+        beam = cls._beams.get(key)
+        if beam is None:
+            fine = 4                                       # pixels per unit across, so its edges stay sharp
+            beam = cls._beams[key] = QPixmap((width + 2) * fine, 128)
+            beam.fill(Qt.GlobalColor.transparent)
+            shade = QLinearGradient(0, beam.height(), 0, 0)
+            shade.setColorAt(0, with_alpha(color, 0))
+            shade.setColorAt(0.5, with_alpha(color, 200))
+            shade.setColorAt(1, with_alpha(QColor("white"), 0))
+            painter = QPainter(beam)
+            painter.fillRect(QRectF(fine, 0, width * fine, beam.height()), shade)
+            painter.end()
+        return beam
 
 
 # -- light --------------------------------------------------------------------------------------------------
@@ -2009,7 +2043,8 @@ class CinemaView(QGraphicsView):
     are, with gpu, children of an off-screen widget (stage) drawn into the map's picture at the end of each frame:
     any widget changing over an OpenGL view made Qt draw and compose nearly the whole window again (the caption
     and the experience bar change every frame; 60 -> 3 frames a second in a bare test, 2026-11-15). Only the
-    controls stay over the view as widgets."""
+    controls stay over the view as widgets. The stage's updates are off, so its children are drawn only there
+    (their update() does nothing; the view is drawn anew every tick anyway)."""
 
     def __init__(self, parent=None, gpu: bool = False):
         super().__init__(parent)
@@ -2093,6 +2128,10 @@ class CinemaView(QGraphicsView):
             self.stage.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
             self.stage.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             self.stage.setStyleSheet(window.styleSheet())
+            # Never painted by Qt itself (this holds for its children too, later ones included): drawForeground
+            # draws them. Left on, every overlay was also painted into the stage's own hidden picture, on the
+            # processor: a big screenshot took 30-44 ms a frame that way, a title 8-16 ms (2026-11-16).
+            self.stage.setUpdatesEnabled(False)
             self.stage.resize(window.size())        # (shown with the window: show_stage)
             self.destroyed.connect(self.stage.deleteLater)
         return self.stage
@@ -2314,11 +2353,17 @@ class CloudCover(_Overlay):
     hides the map completely (the trip changes maps under it). The clouds close in from the edges of the picture
     towards the middle, and part from the middle outward, showing the middle first: a front of puffs, lit from
     the upper left with grey-blue undersides, with misty cloud behind it. Its inner edge is an ellipse the shape
-    of the picture, so it reaches the corners last. Lit by the time of day like the map (set_light)."""
+    of the picture, so it reaches the corners last. Lit by the time of day like the map (set_light).
+
+    A puff (its shadow, and the puff over it) is drawn once per shade as a small picture and stretched to its size
+    each frame (_puff): drawn as two ellipses with gradients of their own, 90 puffs made the graphics card's
+    painter build 180 gradients a frame (2026-11-16)."""
 
     PUFFS = 90
     FAR = 1.5                      # the front's inner edge at amount 0, in half picture sizes (corners: 1.41)
     SOFT = 0.2                     # depth of the mist's soft edge behind the front, in half picture sizes
+    PUFF_PX = 256                  # side of a puff's picture (soft shapes: stretched without loss)
+    SHADES = 80                    # a puff's shade is one of these steps (a picture per shade in use: about 9)
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -2328,8 +2373,11 @@ class CloudCover(_Overlay):
         rng = random.Random(7)
         # (angle, depth behind the front, radius, shade, drift): a sunflower spiral spreads them evenly all round.
         self.puffs = [(k * 2.39996 + rng.uniform(-0.15, 0.15), (k + 0.5) / self.PUFFS * 1.6,
-                       rng.uniform(0.15, 0.27), rng.uniform(0.9, 1.0), rng.uniform(-1, 1))
+                       rng.uniform(0.15, 0.27), round(rng.uniform(0.9, 1.0) * self.SHADES) / self.SHADES,
+                       rng.uniform(-1, 1))
                       for k in range(self.PUFFS)]
+        self._pictures: dict[int, tuple[QPixmap, QPixmap]] = {}    # shade step -> (shadow, puff), see _puff
+        self._lit: tuple | None = None                             # the light they were drawn in (steps of 1/64)
         self.hide()
 
     def set_amount(self, amount: float) -> None:
@@ -2352,12 +2400,46 @@ class CloudCover(_Overlay):
         return QColor.fromRgbF(clamp(shade * r), clamp(shade * g), clamp(shade * (0.96 + 0.04 * b) * b),
                                clamp(alpha))
 
+    def _puff(self, shade: float) -> tuple[QPixmap, QPixmap]:
+        """A puff's shadow and the puff itself at full strength, PUFF_PX a side (the ellipse a pixel inside):
+        drawn once per shade, and anew when the light has changed by a step."""
+        lit = tuple(round(c * 64) for c in self.light)
+        if lit != self._lit:
+            self._pictures.clear()
+            self._lit = lit
+        key = round(shade * self.SHADES)
+        found = self._pictures.get(key)
+        if found is None:
+            side = self.PUFF_PX
+            c, r = QPointF(side / 2, side / 2), side / 2 - 1
+            shadow = QRadialGradient(c, r)
+            shadow.setColorAt(0, self._color(0.72 * shade, 0.35))
+            shadow.setColorAt(1, self._color(0.72 * shade, 0))
+            puff = QRadialGradient(c, r, QPointF(c.x() - 0.3 * r, c.y() - 0.35 * r))
+            puff.setColorAt(0, self._color(1.04 * shade, 1.0))
+            puff.setColorAt(0.5, self._color(0.95 * shade, 0.85))
+            puff.setColorAt(1, self._color(0.86 * shade, 0))
+            pictures = []
+            for gradient in (shadow, puff):
+                picture = QPixmap(side, side)
+                picture.fill(Qt.GlobalColor.transparent)
+                painter = QPainter(picture)
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(gradient)
+                painter.drawEllipse(c, r, r)
+                painter.end()
+                pictures.append(picture)
+            found = self._pictures[key] = (pictures[0], pictures[1])
+        return found
+
     def paintEvent(self, event) -> None:
         a = self.amount
         if a <= 0:
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         w, h = self.width(), self.height()
         # Distances in half picture sizes from the middle: 1 is the edge of the picture, the corners lie at 1.41.
         # The front's inner edge (below 0 at a = 1): slow out at the edges, quick across the middle, so the
@@ -2380,9 +2462,11 @@ class CloudCover(_Overlay):
         painter.fillRect(QRectF(-1, -1, 2, 2), mist)
         painter.restore()
 
-        painter.setPen(Qt.PenStyle.NoPen)
         size = (w + h) / 4
         turn = self.clock * 0.012
+        strength = painter.opacity()
+        source = QRectF(0, 0, self.PUFF_PX, self.PUFF_PX)
+        grow = self.PUFF_PX / (self.PUFF_PX - 2)       # the picture's side over the ellipse's across it
         for angle, depth, radius, shade, drift in self.puffs:
             # The front is puffy; further back the puffs grow and fade into the mist.
             back = clamp((depth - 0.3) / 0.7)
@@ -2394,17 +2478,14 @@ class CloudCover(_Overlay):
                 continue                                       # beyond the corners
             angle += turn * drift
             cx, cy = w / 2 * (1 + rho * math.cos(angle)), h / 2 * (1 + rho * math.sin(angle))
-            shadow = QRadialGradient(QPointF(cx + 0.12 * r, cy + 0.2 * r), r)
-            shadow.setColorAt(0, self._color(0.72 * shade, 0.35 * alpha))
-            shadow.setColorAt(1, self._color(0.72 * shade, 0))
-            painter.setBrush(shadow)
-            painter.drawEllipse(QPointF(cx + 0.12 * r, cy + 0.2 * r), r, r)
-            puff = QRadialGradient(QPointF(cx, cy), r, QPointF(cx - 0.3 * r, cy - 0.35 * r))
-            puff.setColorAt(0, self._color(1.04 * shade, alpha))
-            puff.setColorAt(0.5, self._color(0.95 * shade, 0.85 * alpha))
-            puff.setColorAt(1, self._color(0.86 * shade, 0))
-            painter.setBrush(puff)
-            painter.drawEllipse(QPointF(cx, cy), r, r)
+            k = r * grow
+            if cx + 0.12 * r + k < 0 or cx - k > w or cy + 0.2 * r + k < 0 or cy - k > h:
+                continue                                       # outside the picture
+            shadow, puff = self._puff(shade)
+            painter.setOpacity(strength * alpha)
+            painter.drawPixmap(QRectF(cx + 0.12 * r - k, cy + 0.2 * r - k, 2 * k, 2 * k), shadow, source)
+            painter.drawPixmap(QRectF(cx - k, cy - k, 2 * k, 2 * k), puff, source)
+        painter.setOpacity(strength)
         painter.end()
 
 

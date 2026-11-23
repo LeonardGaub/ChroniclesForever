@@ -179,6 +179,7 @@ def test_trips_to_and_from_a_sky_island_go_through_the_clouds(app, ctx, imported
     window.show()
     window.timer.stop()
     window.paused = False
+    first_map, first_route, first_pins = window.view_map, window.route_item, window.pins
     trips, cloudy, black, held = [], 0.0, 0.0, 1.0
     for _ in range(2000):
         window.advance(0.05)
@@ -198,9 +199,14 @@ def test_trips_to_and_from_a_sky_island_go_through_the_clouds(app, ctx, imported
     assert window.sky_trip is None and not window.clouds.isVisible() and window.marker.scale() == 1.0
     assert window.view_map == (maps.WORLD if window.seamless else 1413), "down on the Barrens"
     assert trips[0].target is not None and trips[1].end_scale > 0
+    # Back on the first map: its route and pins are the ones kept, not made anew (a long journey's take a second).
+    assert window.view_map == first_map and window.route_item is first_route and window.pins is first_pins
+    assert list(window._kept) == [island] and first_route.scene() is window.view.scene()
+    assert not window.grab().isNull()       # (and it draws)
 
     window.seek(isle[5].time)               # a jump onto the island is no trip
     assert window.sky_trip is None and window.view_map == island
+    assert list(window._kept) == [first_map] and first_route.scene() is None and window.route_item is not first_route
     window.close()
 
 

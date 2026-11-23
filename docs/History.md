@@ -4,6 +4,95 @@ The session notes that used to be the "History" section of `NEXT_STEPS.md`, newe
 at the time: older entries may describe things that changed or were removed later. The current state is in
 `NEXT_STEPS.md`.
 
+### Cinematic: flights (2026-11-16, evening)
+- The user: "Yes, chase flights" (after the foreground run: flights 36 fps, seconds at 11-13).
+- Where a long frame goes: the window thread sat inside Qt with none of our code running, busy or blocked. Timed
+  by phase (tick, drawing starts, drawing ends, composed, swapped) the time lay between the tick's end and the
+  start of drawing, and moved into a `glFinish` put at the end of drawing: the graphics card was still at the
+  last frame's work. Per drawing part (each closed with a glFinish) the map pictures grew from 5 to 19 ms a frame
+  in a flight; the route's lines (114,000) cost 3-4 ms at any zoom.
+- The cause: new textures. A new map tile costs the frame about 3 ms a megabyte of pixels (0.33 GB a second on
+  the GeForce RTX 3060, WoW closed): 3.5 ms for a 516 px tile, 17-20 ms for a 1284 px one. Tried and no better:
+  no mipmaps, mipmaps made beforehand, an existing texture filled again (so not the allocation), BGRA and RGB,
+  bands, a pixel buffer, a second thread with a shared context (the frames slow down the same). A compressed
+  format (DXT1) is about 30 times cheaper a tile, but would mean shipping the map in another format, larger and
+  with visible loss: not done.
+- What a flight asked for: its far view runs at 6.7 screen pixels a world unit at 4K, where the 16 px level
+  showed some 240 tiles of 516 px (250 MB) at 0.42 of their size; and the dive back in passes 23-40 pixels a
+  unit, where up to 28 tiles of 1284 px (6.6 MB each) are in view. 100 MB a second in flights, 1.5-10 in plain
+  playback (there a new row of big tiles cost 60-80 ms every few seconds).
+- Built: (a) `world_art`: a folder's tiles three times finer than the level below (the 16 px tiles over the 4 px
+  base) are also a level at half their size, decoded at half size by the JPEG reader (`image_loader.decode`,
+  shrink): levels 8, 16, 40 for the detailed map, 8 and 16 for the painted one. (b) `cinematic_gl`: a tile
+  decoded in the background `waits`: its pixels are sent in rows, 60 MB a second (SEND_RATE, FC_GL_SEND; a frame
+  of 1/60 s gets 1 MB, 3 ms), the tile begun first, then the one nearest the middle of the view; it is `ready`
+  and shown once complete, and its cell keeps the coarser picture until then (`MapBatch.loading`, `on_ready`,
+  `WorldArt._settle`). A tile no longer wanted leaves the queue unsent. (c) The whole world's base picture
+  (43 MB, 130 ms when a flight first pulled far back; it was also let go and sent again) is sent ahead in frames
+  with nothing else to send (`MapBatch.send_ahead`). (d) Textures of pictures lying in a drawn batch are kept
+  (the 10 s idle rule now only lets go of a map kept while another shows), and a removed tile's texture goes at
+  once. Requests go out nearest the middle first.
+- The clouds: half of what had been counted as flights in the test stretch were trips to the island in the sky.
+  `CloudCover` drew 90 puffs as two ellipses each with gradients of their own, 180 new gradients a frame: 9.6 ms
+  a frame over all flight frames. A puff's shadow and the puff are pictures now (256 px, one pair per shade in
+  steps of 1/80, anew when the light changes by 1/64), stretched and drawn at the puff's strength: 1.2 ms. At
+  4K the picture differs from the old one by under one brightness step on average (the most: 8 of 255). Puffs
+  outside the picture are skipped. Pins: one drawPixmap each instead of save, translate, scale, draw, restore.
+- Measured (hidden window, 40 s from 60% of the journey, old and new in turn; the old behaviour by switches in
+  the test: no half level, everything sent at once). Two pairs with the machine quiet: flights and sky trips
+  30-31 -> 35 fps, their frames over 100 ms 10-11 -> 0, the worst 242-353 -> 80-90 ms. Two pairs with the machine
+  busy (plain playback at 36 fps for both): flights 21 -> 28 fps, the worst frame 591-635 -> 100-137 ms, frames
+  over 100 ms in the stretch 21 -> 5-7. Megabytes sent 1250-1370 -> 740-780. Sky trips 33 -> 42 fps with the
+  clouds baked (same load).
+- The price: a tile shows later. From decoded to shown: 0.4 s median, nine in ten within 1 s, the longest 1.5 s
+  (old: 20-90 ms). A flight's far view sharpens from the middle outward over about a second.
+- The picture: the map at fixed camera places, all tiles in, old against new at 4K: close and at 18 pixels a
+  unit identical; at 7.5 (the half level against the 16 px tiles shrunk by the card) a mean difference of 0.4 of
+  255, 0.25% of the values off by more than 8; looked at side by side, the same.
+- What the wait before drawing is in plain playback (10-12 ms of every frame in the hidden window): the same with
+  multisampling 8, 4 and off, so it is not our load on the card; taken to be the pacing of the screen's refresh.
+- Not done: a foreground run on the 4K screen with these changes (the hidden window says nothing sure about the
+  frame rate there). Left: the bursts' and the marker's glows (a new gradient each frame, a burst ~1.7 ms a frame
+  while it lives), the route's lines on the card.
+- Tests: the half level (size, place, when it shows), a waiting tile shown only once complete and taken back when
+  its texture is let go, the sending order and share. 282 pass.
+
+### Cinematic: the moments that dropped frames (2026-11-16)
+- The user asked for another performance review (aim: 45-60 fps at 10x) and then for the three biggest fixes.
+  Measured in a hidden window of 4K size behind everything while the user played WoW (frameless, not activated,
+  lowered, 4 px of it on screen: fully off screen it never paints), second by second with what was on screen.
+  A single average misleads: plain playback already held 58-60 fps, and ten-second averages flipped between 55
+  and 7 fps depending on whether a big screenshot fell inside (a first reading that 4x multisampling was 2.5 times
+  faster than 8x was wrong: five paired runs showed no difference).
+- Overlays were drawn twice: the off-screen stage (`CinemaView.overlay_stage`) also painted its children into its
+  own hidden picture on the processor. A big screenshot cost 30-44 ms a frame that way (6-16 fps for its 5.5 s), a
+  title 8-16 ms. The stage's updates are off now; `drawForeground` draws the children as before (same picture).
+  Big screenshot 48-60 fps, title 45-61.
+- Map pictures: each was a scene item, and each switched from QPainter to OpenGL and back (0.1 ms; a flight seen
+  from high up shows 90-250). Now `cinematic_gl.MapPicture` is a plain object and one item, `MapBatch`, draws all
+  visible ones in one go: 4.5 -> 0.7 ms a frame at a wide view, 2.4 -> 0.5 closer. Pictures match the old drawing
+  but for a few pixels at tile seams, which also differ between two runs of the old code (the order tiles arrive).
+- Map changes (an island in the sky and back, a jump on the timeline): coming back to the world took 1.2-2.4 s,
+  nearly all of it making the route anew (not the map art, as first guessed): every line asked every ghost span
+  (6.6 million checks for the main character). Now the map left is kept (`CinematicWindow._kept`: route, pins,
+  and the world's pictures where the graphics card draws them; `RouteItem.rest`, `WorldArt.detach/attach`) and
+  put back: 3-70 ms. The ghost spans are looked up by bisection, which also takes about a second off opening the
+  cinematic.
+- Flights still stalled after that. Cause: a burst's rising light (teleport, arrival, revival, the ghost) drew 9
+  lines with a new gradient pen each frame, and the graphics card's painter makes a texture for every new gradient
+  (~3 ms each, 25-30 ms a frame). The beam is a picture now, drawn once per colour and width (`PinsItem._beam`)
+  and stretched; pins drawing during a flight 10.2 -> 4.6 ms a frame. It looks the same but for sub-pixel edges.
+- Foreground run (the user: "do your foreground run"): full screen on the 4K screen at 10x, WoW open behind, 80 s
+  (45 s from 60% of the journey, 35 s from 95%): 53.3 fps over all; plain 56.8, titles 56.8, big screenshot 57.5,
+  flights 36.3 with seconds at 11-13 fps and 15 frames over 100 ms. (A first run landed on the 1080p side screen,
+  where the mouse was: a new window opens there. 51.8 fps over all, flights 41.8.) The flights' long frames
+  (200-800 ms, a few per flight) are not in our drawing calls; multisampling 8/4/0 and the dashed flight line made
+  no difference in paired runs. Their cause is open.
+- Open besides: the glows (radial gradients, new each frame); pins as one sprite sheet; decoding tiles ahead
+  along the route.
+- Tests: batch order and drawing, keeping and putting back the world's pictures, the route and pins kept across
+  an island trip, corpse-run lines with overlapping spans. 280 pass.
+
 ### Cinematic: detailed minimap world map, 4K speed (2026-11-14/15)
 - The user asked to try OpenMap's zoomed-in map (the game's minimap tiles) in the cinematic, then to show only it
   (the fade from the painted map looked bad). `tools/build_minimap_detail.py` bakes `maps/detail/` (base.jpg, 16/,
