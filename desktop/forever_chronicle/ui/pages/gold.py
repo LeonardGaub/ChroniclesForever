@@ -2,7 +2,11 @@
 
 The list is gold_farms.py's (a researched file that comes with the app). "Aktualisieren" downloads the newest one from
 the repository in a worker thread; the answer comes back to the main thread and the table is filled again. The box
-"Alle Klassen und Stufen" shows the whole list, then with the class column."""
+"Alle Klassen und Stufen" shows the whole list, then with the class column.
+
+Under the table, the chosen method's details in two columns: on the left why it pays and its note, on the right the
+items that carry the value (each with links to its live auction house prices and its database page, for the region
+chosen above them) and the guides and videos about it. The links open in the browser."""
 
 from __future__ import annotations
 
@@ -10,17 +14,20 @@ import datetime
 import html
 import threading
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableWidgetItem, QVBoxLayout
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QPushButton,
+                               QScrollArea, QTableWidgetItem, QVBoxLayout)
 
 from ... import gold_farms, i18n
 from ...i18n import tr
 from .. import theme
 from ..widgets import ElidedLabel, Page, muted, table
 
-GOLD, METHOD, PLACE, CLASS, LEVEL, NEEDS, NOTE = range(7)
-COLUMNS = ("gold", "method", "place", "class", "level", "needs", "note")
+GOLD, METHOD, PLACE, CLASS, LEVEL, NEEDS = range(6)
+COLUMNS = ("gold", "method", "place", "class", "level", "needs")
+FARM = Qt.ItemDataRole.UserRole        # on a row's first cell: its gold_farms.Farm
+REGION_KEY = "gold_region"             # in the settings: whose auction houses the item links show
 
 
 def gold_text(farm: gold_farms.Farm) -> str:
@@ -37,6 +44,36 @@ def date_text(iso: str) -> str:
         return iso or tr("common.unknown")
 
 
+def link(url: str, text: str) -> str:
+    return f'<a href="{html.escape(url, quote=True)}" style="color: {theme.GOLD};">{html.escape(text)}</a>'
+
+
+def detail_html(farms: gold_farms.FarmList, farm: gold_farms.Farm, lang: str, region: str) -> tuple[str, str]:
+    """The details of a method as rich text, only the parts the list has for it: (why, note and source; items and
+    links)."""
+    def part(title_key: str, lines: list[str]) -> str:
+        head = f'<span style="color: {theme.GOLD};">{html.escape(tr(title_key))}</span>'
+        return f'<p style="margin: 0 0 8px 0;">{head}<br>{"<br>".join(lines)}</p>'
+
+    about, links = [], []
+    why, note = gold_farms.text(farm.why, lang), gold_farms.text(farm.note, lang)
+    if note:                            # first: it says how far the figure can be trusted
+        about.append(part("gold.note", [html.escape(note)]))
+    if why:
+        about.append(part("gold.why", [html.escape(why)]))
+    if farm.items:
+        links.append(part("gold.items", [
+            html.escape(gold_farms.text(item.name, lang)) + "".join(
+                "&nbsp;&nbsp;·&nbsp;&nbsp;" + link(url, name) for name, url in farms.item_urls(item, region))
+            for item in farm.items]))
+    if farm.links:
+        links.append(part("gold.links", [
+            ("▶&nbsp;" if entry.kind == "video" else "") + link(entry.url, entry.title) for entry in farm.links]))
+    if farm.source:
+        about.append(f'<p style="margin: 0; color: {theme.MUTED};">{html.escape(tr("gold.source", source=farm.source))}</p>')
+    return "".join(about), "".join(links)
+
+
 class GoldPage(Page):
     title_key = "tab.gold"
     _fetched = Signal(object)          # gold_farms.FetchResult, from the worker thread
@@ -47,6 +84,7 @@ class GoldPage(Page):
         self.fetch = gold_farms.fetch   # tests put their own in
         self.fetching = False
         self._result: gold_farms.FetchResult | None = None
+        self._chosen: str | None = None    # the id of the method whose details are shown
         self._fetched.connect(self._fetch_done, Qt.ConnectionType.QueuedConnection)
 
         root = QVBoxLayout(self)
@@ -64,14 +102,39 @@ class GoldPage(Page):
         top.addWidget(self.update_button)
         root.addLayout(top)
 
-        # Never wider than the page: method and note share the room that is left, and a long note wraps.
-        self.table = table(len(COLUMNS), NOTE)
-        self.table.horizontalHeader().setSectionResizeMode(METHOD, QHeaderView.ResizeMode.Stretch)
+        # Never wider than the page: method and place share the room that is left. The note is in the details.
+        self.table = table(len(COLUMNS), METHOD)
+        self.table.horizontalHeader().setSectionResizeMode(PLACE, QHeaderView.ResizeMode.Stretch)
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.table.setWordWrap(True)
+        self.table.setSelectionMode(self.table.SelectionMode.SingleSelection)
+        self.table.itemSelectionChanged.connect(self._show_details)
         root.addWidget(self.table, 1)
         self.empty = muted()
         root.addWidget(self.empty)
+
+        self.details_box = QGroupBox()
+        box = QVBoxLayout(self.details_box)
+        head = QHBoxLayout()
+        self.details_gold = QLabel()
+        self.details_gold.setStyleSheet(theme.font_css(11, theme.GOLD))
+        self.region_label = muted()
+        self.region_label.setWordWrap(False)
+        self.region = QComboBox()
+        for code in gold_farms.REGIONS:
+            self.region.addItem(code.upper(), code)
+        chosen = self.ctx.config.extra.get(REGION_KEY)
+        self.region.setCurrentIndex(max(0, self.region.findData(chosen)))
+        self.region.currentIndexChanged.connect(self._region_chosen)
+        head.addWidget(self.details_gold, 1)
+        head.addWidget(self.region_label)
+        head.addWidget(self.region)
+        box.addLayout(head)
+        columns = QHBoxLayout()
+        columns.setSpacing(18)
+        self.details, self.details_links = (self._details_column(columns) for _ in range(2))
+        box.addLayout(columns, 1)
+        root.addWidget(self.details_box, 1)
+
         self.message = QLabel()
         self.message.setStyleSheet(theme.font_css(11, theme.GOLD))
         self.message.hide()
@@ -81,6 +144,22 @@ class GoldPage(Page):
         self.info.setOpenExternalLinks(True)
         root.addWidget(self.info)
 
+    def _details_column(self, columns: QHBoxLayout) -> QLabel:
+        """One of the two columns of the details: rich text with links, scrolling by itself when it is long."""
+        label = QLabel()
+        label.setTextFormat(Qt.TextFormat.RichText)
+        label.setWordWrap(True)
+        label.setOpenExternalLinks(True)
+        label.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        scroll = QScrollArea()
+        scroll.setWidget(label)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        columns.addWidget(scroll, 1)
+        return label
+
     # -- showing ------------------------------------------------------------------------------------------------
 
     def refresh(self) -> None:
@@ -88,9 +167,11 @@ class GoldPage(Page):
         self.everything.setText(tr("gold.everything"))
         self.update_button.setText(tr("gold.updating" if self.fetching else "gold.update"))
         self.update_button.setToolTip(tr("gold.update_tip"))
+        self.region_label.setText(tr("gold.region"))
+        self.region.setToolTip(tr("gold.region_tip"))
         self.table.setHorizontalHeaderLabels([tr(f"gold.col.{name}") for name in COLUMNS])
-        sources = ", ".join(f'<a href="{html.escape(url, quote=True)}" style="color: {theme.GOLD};">{html.escape(name)}</a>'
-                            if url.startswith("https://") else html.escape(name) for name, url in self.farms.sources)
+        sources = ", ".join(link(url, name) if url.startswith("https://") else html.escape(name)
+                            for name, url in self.farms.sources)
         self.info.setText(tr("gold.info", date=date_text(self.farms.updated), sources=sources or "–"))
         self._show_result()
         self._fill()
@@ -109,19 +190,21 @@ class GoldPage(Page):
             self.title.setText(tr("gold.title_all"))
             farms = self.farms.for_character()
         self.everything.setVisible(char is not None)
+        chosen = self._chosen
+        self.table.blockSignals(True)       # the details follow once, below
         self.table.setColumnHidden(CLASS, mine)
         self.table.setRowCount(len(farms))
         lang = i18n.language()
         for row, farm in enumerate(farms):
-            note = gold_farms.text(farm.note, lang)
             cells = [gold_text(farm), gold_farms.text(farm.name, lang), gold_farms.text(farm.place, lang),
                      ", ".join(tr(f"class.{c}") for c in farm.classes) or tr("gold.any_class"), str(farm.min_level),
-                     ", ".join(tr(f"gold.prof.{p}") for p in farm.professions), note]
-            tip = "\n".join(part for part in (note, tr("gold.source", source=farm.source) if farm.source else "") if part)
+                     ", ".join(tr(f"gold.prof.{p}") for p in farm.professions)]
             for column, value in enumerate(cells):
                 item = QTableWidgetItem(value)
-                item.setToolTip(tip)
+                if column in (METHOD, PLACE):
+                    item.setToolTip(value)      # these two end in "…" when the window is narrow
                 if column == GOLD:
+                    item.setData(FARM, farm)
                     item.setForeground(QColor(theme.GOLD))
                 elif column == CLASS:
                     item.setForeground(QColor(theme.class_color(farm.classes[0]) if len(farm.classes) == 1
@@ -129,15 +212,39 @@ class GoldPage(Page):
                 elif column == LEVEL:
                     item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 self.table.setItem(row, column, item)
-        self.table.resizeRowsToContents()
-        QTimer.singleShot(0, self.table.resizeRowsToContents)   # again once the columns have their new widths
+        # The method chosen before stays chosen, else the best one is.
+        self.table.selectRow(next((row for row, farm in enumerate(farms) if farm.id == chosen), 0))
+        self.table.blockSignals(False)
         self.table.setVisible(bool(farms))
         self.empty.setVisible(not farms)
         self.empty.setText(tr("gold.none"))
+        self._show_details()
 
-    def resizeEvent(self, event) -> None:  # noqa: N802 - wrapped notes need other row heights at another width
-        super().resizeEvent(event)
-        self.table.resizeRowsToContents()
+    def chosen_farm(self) -> gold_farms.Farm | None:
+        rows = self.table.selectionModel().selectedRows() if self.table.rowCount() else []
+        item = self.table.item(rows[0].row(), GOLD) if rows else None
+        return item.data(FARM) if item else None
+
+    def _show_details(self) -> None:
+        farm = self.chosen_farm()
+        self.details_box.setVisible(farm is not None)
+        if farm is None:
+            return
+        self._chosen = farm.id
+        lang = i18n.language()
+        place = gold_farms.text(farm.place, lang)
+        self.details_box.setTitle(gold_farms.text(farm.name, lang) + (f"  ·  {place}" if place else ""))
+        self.details_gold.setText(tr("gold.per_hour", gold=gold_text(farm)))
+        has_prices = bool(farm.items) and any("{region}" in url for _name, url in self.farms.item_links)
+        self.region_label.setVisible(has_prices)
+        self.region.setVisible(has_prices)
+        about, links = detail_html(self.farms, farm, lang, self.region.currentData())
+        self.details.setText(about)
+        self.details_links.setText(links)
+
+    def _region_chosen(self) -> None:
+        self.ctx.config.set(REGION_KEY, self.region.currentData())
+        self._show_details()
 
     # -- the update button --------------------------------------------------------------------------------------
 

@@ -8,12 +8,19 @@ So new numbers reach every installed app as soon as the file is pushed, without 
 
 The file::
 
-    {"format": 1, "updated": "2026-12-07", "sources": [{"name": ..., "url": ...}],
+    {"format": 1, "updated": "2026-12-07T18:00", "sources": [{"name": ..., "url": ...}],
+     "item_links": [{"name": "TSM", "url": "https://.../{region}/items/{id}"}],
      "farms": [{"id": ..., "name": {"de": ..., "en": ...}, "place": {...}, "gold": [min, max],
-                "classes": ["MAGE"], "min_level": 60, "professions": ["mining"], "note": {...}, "source": ...}]}
+                "classes": ["MAGE"], "min_level": 60, "professions": ["mining"], "note": {...}, "source": ...,
+                "why": {...}, "links": [{"title": ..., "url": "https://...", "kind": "video"}],
+                "items": [{"id": 7082, "name": {...}}]}]}
 
-``classes`` empty: every class. ``gold`` [0, max]: "up to max". Entries the app cannot read are skipped, so a newer
-file with fields this version does not know still works; a higher ``format`` is refused.
+``updated`` is the research's ISO date, with a time when a day has a second list; the later text wins.
+``classes`` empty: every class. ``gold`` [0, max]: "up to max". ``why`` (why the farm pays), ``links`` (videos and
+guides about it) and ``items`` (what carries the value) are optional. ``item_links`` are the pages an item is looked
+up on (``item_urls``): address patterns with ``{id}`` and, for auction house prices, ``{region}``; they live in the
+file, so a site that moves is repaired by a new list. Only https addresses are taken. Entries the app cannot read are
+skipped, so a newer file with fields this version does not know still works; a higher ``format`` is refused.
 """
 
 from __future__ import annotations
@@ -35,6 +42,23 @@ PROFESSIONS = ("alchemy", "blacksmithing", "cooking", "enchanting", "engineering
                "leatherworking", "mining", "skinning", "tailoring")
 
 
+REGIONS = ("eu", "us", "kr", "tw")
+LINK_KINDS = ("video", "guide")
+
+
+@dataclass(frozen=True)
+class Link:
+    title: str
+    url: str
+    kind: str                         # one of LINK_KINDS
+
+
+@dataclass(frozen=True)
+class Item:
+    id: int                           # the game's item id
+    name: dict
+
+
 @dataclass(frozen=True)
 class Farm:
     id: str
@@ -47,6 +71,9 @@ class Farm:
     professions: tuple[str, ...]
     note: dict
     source: str
+    why: dict = field(default_factory=dict)
+    links: tuple[Link, ...] = ()
+    items: tuple[Item, ...] = ()
 
     def fits(self, class_file: str | None, level: int | None) -> bool:
         """A character of this class and level can do it. An unknown class or level does not narrow the list."""
@@ -60,6 +87,12 @@ class FarmList:
     updated: str = ""                  # ISO date of the research
     sources: tuple[tuple[str, str], ...] = ()     # (name, url)
     farms: tuple[Farm, ...] = field(default_factory=tuple)
+    item_links: tuple[tuple[str, str], ...] = ()  # (site name, address pattern with {id} and maybe {region})
+
+    def item_urls(self, item: Item, region: str) -> list[tuple[str, str]]:
+        """Where the item can be looked up: (site name, address), e.g. its live auction house prices."""
+        region = region if region in REGIONS else REGIONS[0]
+        return [(name, url.replace("{id}", str(item.id)).replace("{region}", region)) for name, url in self.item_links]
 
     def for_character(self, class_file: str | None = None, level: int | None = None) -> list[Farm]:
         """The farms the character can do, the best gold an hour first (by the range's top, then its bottom)."""
@@ -85,6 +118,25 @@ def _texts(value) -> dict:
     return {k: v for k, v in value.items() if isinstance(k, str) and isinstance(v, str)} if isinstance(value, dict) else {}
 
 
+def _is_id(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _https(value) -> bool:
+    return isinstance(value, str) and value.startswith("https://") and not any(c.isspace() or c in '"<>' for c in value)
+
+
+def _links(value) -> tuple[Link, ...]:
+    return tuple(Link(e["title"], e["url"], e["kind"] if e.get("kind") in LINK_KINDS else "guide")
+                 for e in (value if isinstance(value, list) else [])
+                 if isinstance(e, dict) and isinstance(e.get("title"), str) and e["title"] and _https(e.get("url")))
+
+
+def _items(value) -> tuple[Item, ...]:
+    return tuple(Item(e["id"], _texts(e.get("name"))) for e in (value if isinstance(value, list) else [])
+                 if isinstance(e, dict) and _is_id(e.get("id")) and _texts(e.get("name")))
+
+
 def _farm(entry) -> Farm | None:
     if not isinstance(entry, dict):
         return None
@@ -102,7 +154,8 @@ def _farm(entry) -> Farm | None:
     return Farm(entry["id"], name, _texts(entry.get("place")), low, high, tuple(classes),
                 level if isinstance(level, int) and not isinstance(level, bool) and level > 0 else 1,
                 tuple(p for p in professions if isinstance(p, str)), _texts(entry.get("note")),
-                str(entry.get("source") or ""))
+                str(entry.get("source") or ""), _texts(entry.get("why")), _links(entry.get("links")),
+                _items(entry.get("items")))
 
 
 def parse(data) -> FarmList | None:
@@ -114,7 +167,10 @@ def parse(data) -> FarmList | None:
         return None
     sources = tuple((str(s.get("name") or ""), str(s.get("url") or ""))
                     for s in data.get("sources") or [] if isinstance(s, dict) and s.get("name"))
-    return FarmList(data["updated"], sources, tuple(farms))
+    item_links = tuple((s["name"], s["url"]) for s in data.get("item_links") or []
+                       if isinstance(s, dict) and isinstance(s.get("name"), str) and s["name"]
+                       and _https(s.get("url")) and "{id}" in s["url"])
+    return FarmList(data["updated"], sources, tuple(farms), item_links)
 
 
 def bundled_path() -> Path:

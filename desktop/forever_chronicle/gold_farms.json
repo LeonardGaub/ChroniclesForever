@@ -1,303 +1,1551 @@
 {
   "format": 1,
-  "updated": "2026-12-07",
+  "updated": "2026-12-07T18:00",
   "sources": [
-    {"name": "Vi.ki", "url": "https://wowforever.vi.ki/gold-guide"},
-    {"name": "ConquestCapped", "url": "https://conquestcapped.com/guides/wow-forever/wow-forever-gold-farming/"}
+    {
+      "name": "Vi.ki",
+      "url": "https://wowforever.vi.ki/gold-guide"
+    },
+    {
+      "name": "ConquestCapped",
+      "url": "https://conquestcapped.com/guides/wow-forever/wow-forever-gold-farming/"
+    }
+  ],
+  "item_links": [
+    {
+      "name": "TSM",
+      "url": "https://tradeskillmaster.com/forever/{region}/items/{id}"
+    },
+    {
+      "name": "Wowhead",
+      "url": "https://www.wowhead.com/forever/item={id}"
+    }
   ],
   "farms": [
     {
       "id": "zf-bosses-druid",
-      "name": {"de": "Boss-Runs in Zul'Farrak", "en": "Zul'Farrak boss runs"},
-      "place": {"de": "Zul'Farrak", "en": "Zul'Farrak"},
-      "gold": [95, 105],
-      "classes": ["DRUID"],
+      "name": {
+        "de": "Boss-Runs in Zul'Farrak",
+        "en": "Zul'Farrak boss runs"
+      },
+      "place": {
+        "de": "Zul'Farrak",
+        "en": "Zul'Farrak"
+      },
+      "gold": [
+        65,
+        105
+      ],
+      "classes": [
+        "DRUID"
+      ],
       "min_level": 60,
-      "professions": ["enchanting"],
-      "note": {"de": "Als Wilder Kampf. Ohne Verzauberkunst 65–75.", "en": "As Feral. 65–75 without Enchanting."},
-      "source": "Vi.ki · Spottman, 2026-12-04"
+      "professions": [
+        "enchanting"
+      ],
+      "note": {
+        "de": "Als Wilder Kampf. 95–105 ist hochgerechnet (42 Gold in 34 Minuten); eine zweite Messung nennt 65–80. Ohne Verzauberkunst 65–75.",
+        "en": "As Feral. 95–105 is a projection (42 gold in 34 minutes); a second measurement gives 65–80. 65–75 without Enchanting."
+      },
+      "source": "Vi.ki · Spottman, 2026-12-04; Lederen, 2026-12-05",
+      "why": {
+        "de": "Alle Bosse und Gahz'rilla werden getötet und ihre blauen Gegenstände zu Großen strahlenden Splittern entzaubert; nur was beim Händler mehr als ein Splitter bringt, wird verkauft. Der Ertrag hängt am Splitterpreis (2,50 Gold am 3.12., etwa 2,15 am 5.12.). Für Gahz'rilla braucht man den Schlaghammer von Zul'Farrak. Grenze: 5 Dungeon-Besuche pro Stunde.",
+        "en": "All bosses and Gahz'rilla are killed and their blue items disenchanted into Large Radiant Shards; only what vendors for more than a shard is vendored. The income follows the shard price (2.50 gold on 3 Dec, about 2.15 on 5 Dec). Gahz'rilla needs the Mallet of Zul'Farrak. Limit: 5 dungeon entries an hour."
+      },
+      "links": [
+        {
+          "title": "Spottman: This Gold Farm Feels ILLEGAL In WoW Forever",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=ABQKm9HmS3s&t=1095s"
+        },
+        {
+          "title": "Lederen: Zul'Farrak MOST CLASSES gold farm 70g/hr+",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=xRM-fp9ovoA&t=606s"
+        },
+        {
+          "title": "Vi.ki: Best Gold Farms as of Dec 5, 2026",
+          "kind": "guide",
+          "url": "https://wowforever.vi.ki/best-gold-farms-as-of-dec-5-2026"
+        }
+      ],
+      "items": [
+        {
+          "id": 11178,
+          "name": {
+            "de": "Großer strahlender Splitter",
+            "en": "Large Radiant Shard"
+          }
+        }
+      ]
     },
     {
       "id": "shapers-terrace-mage",
-      "name": {"de": "Kompletter Pull in Shaper's Terrace", "en": "Shaper's Terrace full pull"},
-      "place": {"de": "Shaper's Terrace", "en": "Shaper's Terrace"},
-      "gold": [100, 100],
-      "classes": ["MAGE"],
+      "name": {
+        "de": "Kompletter Pull in Shaper's Terrace",
+        "en": "Shaper's Terrace full pull"
+      },
+      "place": {
+        "de": "Shaper's Terrace (Un'Goro-Krater)",
+        "en": "Shaper's Terrace (Un'Goro Crater)"
+      },
+      "gold": [
+        94,
+        106
+      ],
+      "classes": [
+        "MAGE"
+      ],
       "min_level": 60,
       "professions": [],
-      "note": {"de": "Wert vom 29.11., vor dem Hotfix vom 1.12. (Dungeon-Gegner machen 10 % mehr Schaden).",
-               "en": "Figure from 29 Nov, before the 1 Dec hotfix (dungeon enemies deal 10% more damage)."},
-      "source": "Vi.ki · Solheim Gaming, 2026-11-29"
+      "note": {
+        "de": "Beruht auf einem einzelnen Pull vom 29.11., vor dem Hotfix vom 1.12. (Dungeon-Gegner machen 10 % mehr Schaden). Braucht sehr gute Ausrüstung.",
+        "en": "Rests on a single pull from 29 Nov, before the 1 Dec hotfix (dungeon enemies deal 10% more damage). Needs very good gear."
+      },
+      "source": "Vi.ki · Solheim Gaming, 2026-11-29",
+      "why": {
+        "de": "Der Magier lässt die Bosse aus, sammelt alle Gegner des Dungeons und kitet sie um die Kristalle im Endraum. Ein Pull dauert 22–25 Minuten und bringt etwa 39–40 Gold, fast alles aus Münzen und Händlerbeute; das sind rund 2,5 Läufe pro Stunde. Die Entwickler könnten die Laufwege an den Kristallen noch ändern.",
+        "en": "The Mage skips the bosses, gathers the dungeon's trash and kites it round the crystals in the end room. A pull takes 22–25 minutes and gives about 39–40 gold, nearly all coin and vendor loot; that is about 2.5 runs an hour. The developers may still change the pathing at the crystals."
+      },
+      "links": [
+        {
+          "title": "Solheim Gaming: A NEW Mage Goldfarms Has Appeared in WoW Forever",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=waY-rqLjj1s&t=203s"
+        },
+        {
+          "title": "Vi.ki: Best Solo Dungeon Gold Farms",
+          "kind": "guide",
+          "url": "https://wowforever.vi.ki/best-solo-dungeon-gold-farms"
+        }
+      ]
     },
     {
       "id": "zulmashar-trolls",
-      "name": {"de": "Trolle von Zul'Mashar", "en": "Zul'Mashar trolls"},
-      "place": {"de": "Östliche Pestländer", "en": "Eastern Plaguelands"},
-      "gold": [94, 94],
+      "name": {
+        "de": "Trolle von Zul'Mashar",
+        "en": "Zul'Mashar trolls"
+      },
+      "place": {
+        "de": "Östliche Pestländer",
+        "en": "Eastern Plaguelands"
+      },
+      "gold": [
+        50,
+        94
+      ],
       "classes": [],
       "min_level": 60,
       "professions": [],
-      "note": {"de": "Die Quelle nennt keine Klasse.", "en": "The source names no class."},
-      "source": "Vi.ki · Frostadamus, 2026-12-02"
+      "note": {
+        "de": "94 war die beste Stunde mit Weltbuffs, Elixieren und Essen; die erste Stunde brachte 50–53, über zehn Stunden waren es im Schnitt etwa 80.",
+        "en": "94 was the best hour with world buffs, elixirs and food; the first hour made 50–53, and over ten hours the average was about 80."
+      },
+      "source": "Vi.ki · Frostadamus, 2026-12-02",
+      "why": {
+        "de": "Die normalen Moosschinder-Trolle (Stufe 57–59) am Rand von Zul'Mashar lassen Mächtiges Mojo fallen (etwa 5–6 % pro Tod, 1–3 Gold im Auktionshaus), dazu Runenstoff, graue und grüne Beute für den Händler, Münzen und selten einen epischen Weltfund. Drei Truhen und zwei seltene Gegner liegen auf dem Weg; Sammler nehmen Reiche Thoriumadern und Kräuter mit. Grenzen: viel Konkurrenz und ein Mojo-Preis, der über den Tag schwankt.",
+        "en": "The non-elite Mossflayer trolls (level 57–59) on the outskirts of Zul'Mashar drop Powerful Mojo (about 5–6% a kill, 1–3 gold at the auction house), plus Runecloth, grey and green loot for the vendor, coin and rarely a world epic. Three chests and two rares are on the way; gatherers pick up Rich Thorium Veins and herbs. Limits: a lot of competition, and a Mojo price that swings during the day."
+      },
+      "links": [
+        {
+          "title": "Frostadamus: I've Been Farming Gold WRONG All This Time!",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=BjzXZkJ8RlU&t=651s"
+        },
+        {
+          "title": "ConquestCapped: Zul'Mashar Gold Farm: Mossflayer Trolls and Powerful Mojo",
+          "kind": "guide",
+          "url": "https://conquestcapped.com/guides/wow-forever/zul-mashar-gold-farm/"
+        },
+        {
+          "title": "MeinMMO: Up to 150 gold per hour in WoW Forever",
+          "kind": "guide",
+          "url": "https://mein-mmo.de/en/up-to-150-gold-per-hour-in-wow-forever-classic-pro-finds-currently-the-best-gold-farm,1598935/"
+        }
+      ],
+      "items": [
+        {
+          "id": 12804,
+          "name": {
+            "de": "Mächtiges Mojo",
+            "en": "Powerful Mojo"
+          }
+        },
+        {
+          "id": 14047,
+          "name": {
+            "de": "Runenstoff",
+            "en": "Runecloth"
+          }
+        },
+        {
+          "id": 12363,
+          "name": {
+            "de": "Arkankristall",
+            "en": "Arcane Crystal"
+          }
+        }
+      ]
     },
     {
       "id": "zf-bosses-rogue",
-      "name": {"de": "Boss-Runs in Zul'Farrak", "en": "Zul'Farrak boss runs"},
-      "place": {"de": "Zul'Farrak", "en": "Zul'Farrak"},
-      "gold": [89, 89],
-      "classes": ["ROGUE"],
+      "name": {
+        "de": "Boss-Runs in Zul'Farrak",
+        "en": "Zul'Farrak boss runs"
+      },
+      "place": {
+        "de": "Zul'Farrak",
+        "en": "Zul'Farrak"
+      },
+      "gold": [
+        80,
+        89
+      ],
+      "classes": [
+        "ROGUE"
+      ],
       "min_level": 60,
-      "professions": ["enchanting"],
-      "note": {"de": "", "en": ""},
-      "source": "Vi.ki · Atixus, 2026-12-03"
+      "professions": [
+        "enchanting"
+      ],
+      "note": {
+        "de": "89 bei 2,50 Gold pro Splitter, etwa 80 beim Preis vom 5.12. (2,18). Unter 2 Gold pro Splitter lohnen die Schwarzfelstiefen mehr.",
+        "en": "89 at 2.50 gold a shard, about 80 at the price of 5 Dec (2.18). Below 2 gold a shard, Blackrock Depths pays better."
+      },
+      "source": "Vi.ki · Atixus, 2026-12-03",
+      "why": {
+        "de": "Eine gemessene Sitzung von 70 Minuten brachte 103 Gold: 26 Große strahlende Splitter (66 Gold), 36 Gold Händlerbeute und 29 Magiestoff. Der Schurke tötet jeden Boss samt Gahz'rilla (Schlaghammer nötig) und macht ein Pyramiden-Ereignis. Grenzen: der Splitterpreis und 5 Besuche pro Stunde.",
+        "en": "One timed 70-minute session made 103 gold: 26 Large Radiant Shards (66 gold), 36 gold of vendor loot and 29 Mageweave Cloth. The Rogue kills every boss including Gahz'rilla (Mallet needed) and does one pyramid event. Limits: the shard price and 5 entries an hour."
+      },
+      "links": [
+        {
+          "title": "Atixus: Craziest WoW Forever Gold Farm I've Found: 100g/Hour",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=DhacQGzXxhA&t=1094s"
+        },
+        {
+          "title": "Vi.ki: Best Rogue Gold Farms",
+          "kind": "guide",
+          "url": "https://wowforever.vi.ki/best-rogue-gold-farms"
+        }
+      ],
+      "items": [
+        {
+          "id": 11178,
+          "name": {
+            "de": "Großer strahlender Splitter",
+            "en": "Large Radiant Shard"
+          }
+        },
+        {
+          "id": 4338,
+          "name": {
+            "de": "Magiestoff",
+            "en": "Mageweave Cloth"
+          }
+        }
+      ]
     },
     {
       "id": "brd-pickpocket-rogue",
-      "name": {"de": "Taschendiebstahl mit Relikttruhen", "en": "Pickpocketing with Relic Coffers"},
-      "place": {"de": "Schwarzfelstiefen", "en": "Blackrock Depths"},
-      "gold": [88, 88],
-      "classes": ["ROGUE"],
-      "min_level": 60,
+      "name": {
+        "de": "Taschendiebstahl",
+        "en": "Pickpocketing"
+      },
+      "place": {
+        "de": "Schwarzfelstiefen",
+        "en": "Blackrock Depths"
+      },
+      "gold": [
+        45,
+        55
+      ],
+      "classes": [
+        "ROGUE"
+      ],
+      "min_level": 58,
       "professions": [],
-      "note": {"de": "Ohne Relikttruhen 45–55. Die Quellen schwanken zwischen 45 und 100.",
-               "en": "45–55 without Relic Coffers. Sources range from 45 to 100."},
-      "source": "Vi.ki · Sqwurrelly, 2026-12-04; ConquestCapped"
+      "note": {
+        "de": "Blendpulver aus den Plunderkisten ist zurzeit beim Aufheben gebunden und nicht verkäuflich.",
+        "en": "Blinding Powder from the junkboxes is bind on pickup for now and cannot be sold."
+      },
+      "source": "Vi.ki · KonradWoW, 2026-11-23; ConquestCapped",
+      "why": {
+        "de": "Das meiste Gold sind die Münzen aus den Taschen der Zwerge: etwa 10 Gold Münzen und 2 Gold Gegenstände pro Runde von 16 Minuten, dazu Schwere Plunderkisten (etwa 22 %) und selten ein Sternrubin. Getötet wird nichts, deshalb reicht auch schwächere Ausrüstung. Ein Tod kostet etwa 10 Minuten Laufweg.",
+        "en": "Most of the gold is the coin in the dwarves' pockets: about 10 gold of coin and 2 gold of items per 16-minute lap, plus Heavy Junkboxes (about 22%) and rarely a Star Ruby. Nothing is killed, so weaker gear is enough. A death costs about 10 minutes of running back."
+      },
+      "links": [
+        {
+          "title": "KonradWoW: Rogue gold farm, BRD pickpocket only, 45-55g/hr",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=nP9rs-GIMp8&t=984s"
+        },
+        {
+          "title": "ConquestCapped: Pickpocket farming in Blackrock Depths",
+          "kind": "guide",
+          "url": "https://conquestcapped.com/guides/wow-forever/pickpocket-farming/"
+        },
+        {
+          "title": "Vi.ki: Best Rogue Gold Farms",
+          "kind": "guide",
+          "url": "https://wowforever.vi.ki/best-rogue-gold-farms"
+        }
+      ],
+      "items": [
+        {
+          "id": 7910,
+          "name": {
+            "de": "Sternrubin",
+            "en": "Star Ruby"
+          }
+        }
+      ]
     },
     {
       "id": "fungal-vale-mining",
-      "name": {"de": "Bergbau-Route", "en": "Mining route"},
-      "place": {"de": "Fungal Vale", "en": "Fungal Vale"},
-      "gold": [86, 86],
+      "name": {
+        "de": "Gegner und Thoriumadern",
+        "en": "Mobs and thorium veins"
+      },
+      "place": {
+        "de": "Östliche Pestländer, Fungal Vale",
+        "en": "Eastern Plaguelands, Fungal Vale"
+      },
+      "gold": [
+        67,
+        86
+      ],
       "classes": [],
       "min_level": 60,
-      "professions": ["mining"],
-      "note": {"de": "", "en": ""},
-      "source": "Vi.ki, 2026-11-28"
+      "professions": [
+        "mining"
+      ],
+      "note": {
+        "de": "Ohne Bergbau etwa 40. Ein Nachtest zur Hauptzeit am 2.12. brachte 67–75; das Rezept fiel dabei von etwa 20 auf 6 Gold.",
+        "en": "About 40 without Mining. A re-test at peak time on 2 Dec made 67–75; the recipe fell from about 20 to 6 gold during it."
+      },
+      "source": "Vi.ki · Frostadamus, 2026-11-28; ConquestCapped",
+      "why": {
+        "de": "Keine reine Erzrunde: Man tötet die Untoten und Kultisten (Stufe 57–60) in den Lagern von Fungal Vale und Noxious Glade für Runenstoff, grüne Beute, Truhen und das Rezept für den Großen Schattenschutztrank (etwa 1–1,5 %), und baut dazwischen die rund fünf Reichen Thoriumadern pro Lager ab, die Arkankristalle (etwa 10 Gold) und Thoriumerz geben. Etwa die Hälfte der Stunde kommt aus Kristallen und Rezepten. Grenzen: volle Lager, PvP, und das Rezept verkauft sich langsam.",
+        "en": "Not a pure ore route: you kill the undead and cultists (level 57–60) in the camps of Fungal Vale and Noxious Glade for Runecloth, greens, chests and the Greater Shadow Protection Potion recipe (about 1–1.5%), and in between mine the five or so Rich Thorium Veins per camp, which give Arcane Crystals (about 10 gold) and Thorium Ore. About half the hour comes from crystals and recipes. Limits: crowded camps, PvP, and the recipe sells slowly."
+      },
+      "links": [
+        {
+          "title": "Frostadamus: This Is BY FAR My Best Gold Farm Yet!",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=yEzJNfQ5-8Q&t=472s"
+        },
+        {
+          "title": "ConquestCapped: Eastern Plaguelands Gold Farm: Fungal Vale and Noxious Glade",
+          "kind": "guide",
+          "url": "https://conquestcapped.com/guides/wow-forever/eastern-plaguelands-gold-farm/"
+        },
+        {
+          "title": "Vi.ki: Best Open World Gold Farms at Level 60",
+          "kind": "guide",
+          "url": "https://wowforever.vi.ki/best-open-world-gold-farms-at-level-60"
+        }
+      ],
+      "items": [
+        {
+          "id": 12363,
+          "name": {
+            "de": "Arkankristall",
+            "en": "Arcane Crystal"
+          }
+        },
+        {
+          "id": 13499,
+          "name": {
+            "de": "Rezept: Großer Schattenschutztrank",
+            "en": "Recipe: Greater Shadow Protection Potion"
+          }
+        },
+        {
+          "id": 10620,
+          "name": {
+            "de": "Thoriumerz",
+            "en": "Thorium Ore"
+          }
+        },
+        {
+          "id": 14047,
+          "name": {
+            "de": "Runenstoff",
+            "en": "Runecloth"
+          }
+        }
+      ]
     },
     {
       "id": "blackmaw-warrior",
-      "name": {"de": "Elitegegner solo", "en": "Solo elites"},
-      "place": {"de": "Blackmaw Hold", "en": "Blackmaw Hold"},
-      "gold": [80, 90],
-      "classes": ["WARRIOR"],
+      "name": {
+        "de": "Elitegegner solo",
+        "en": "Solo elites"
+      },
+      "place": {
+        "de": "Blackmaw Hold",
+        "en": "Blackmaw Hold"
+      },
+      "gold": [
+        50,
+        90
+      ],
+      "classes": [
+        "WARRIOR"
+      ],
       "min_level": 60,
       "professions": [],
-      "note": {"de": "Unsicher: Laut einer anderen Quelle hat Blizzard dort am 17.11. das Gold entfernt.",
-               "en": "Uncertain: another source says Blizzard removed the gold there on 17 Nov."},
-      "source": "Vi.ki · Hardaek, 2026-12-02"
+      "note": {
+        "de": "80–90 gibt es nur mit Glück beim Muster; ohne den Fund sind es 50–55. Blizzards Strafen vom 17.11. betrafen eine andere Gegnergruppe (die Devotees), nicht diese Läufe.",
+        "en": "80–90 needs luck with the pattern; without the drop it is 50–55. Blizzard's penalties of 17 Nov concerned another pack (the Devotees), not these runs."
+      },
+      "source": "Vi.ki · Hardaek, 2026-12-02; ATD, 2026-12-03",
+      "why": {
+        "de": "Die Grundlage ist die Händlerbeute der Elitegegner (ein Spieler verkaufte für 106 Gold in 90 Minuten). Die hohen Werte kommen vom Lederer-Muster „Timbermaw Tunic“: Vier Blackmaw Druids lassen es mit je etwa 7 % fallen (rund 25 % pro Lauf), und es brachte 50–90 Gold im Auktionshaus. Grenzen: 5 Besuche pro Stunde, sehr gute Ausrüstung, und der Preis des Musters dürfte fallen, je mehr Spieler es farmen.",
+        "en": "The base is the elites' vendor loot (one player vendored 106 gold in 90 minutes). The high figures come from the Timbermaw Tunic pattern: four Blackmaw Druids drop it at about 7% each (roughly 25% a run), and it sold for 50–90 gold at the auction house. Limits: 5 entries an hour, very good gear, and the pattern's price is likely to fall as more players farm it."
+      },
+      "links": [
+        {
+          "title": "Hardaek: Blackmaw Hold is (still) the BEST Gold Farm in WoW Forever",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=GJXOa53-78U&t=16s"
+        },
+        {
+          "title": "ATD: 50-150g+/hr Warrior Farm Is Just Gambling - Blackmaw Hold",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=Ki6pBr_wSgI&t=847s"
+        },
+        {
+          "title": "Blizzard: Actions For Blackmaw Hold Abuse - November 17",
+          "kind": "guide",
+          "url": "https://us.forums.blizzard.com/en/wow/t/actions-for-blackmaw-hold-abuse-november-17/2419757"
+        }
+      ]
     },
     {
       "id": "dmn-tribute-hunter",
-      "name": {"de": "Tribut-Run", "en": "Tribute run"},
-      "place": {"de": "Düsterbruch Nord", "en": "Dire Maul North"},
-      "gold": [55, 90],
-      "classes": ["HUNTER"],
+      "name": {
+        "de": "Tribut-Run",
+        "en": "Tribute run"
+      },
+      "place": {
+        "de": "Düsterbruch Nord",
+        "en": "Dire Maul North"
+      },
+      "gold": [
+        55,
+        90
+      ],
+      "classes": [
+        "HUNTER"
+      ],
       "min_level": 60,
       "professions": [],
-      "note": {"de": "Wert ohne Datum. Jäger wurden am 4.12. abgeschwächt (Salve hat 30 s Abklingzeit).",
-               "en": "Undated figure. Hunters were nerfed on 4 Dec (Volley has a 30 s cooldown)."},
-      "source": "ConquestCapped"
-    },
-    {
-      "id": "prot-aoe-paladin",
-      "name": {"de": "Flächen-Pulls als Schutz", "en": "Protection AoE pulls"},
-      "place": {"de": "z. B. Scharlachrotes Kloster", "en": "e.g. Scarlet Monastery"},
-      "gold": [60, 70],
-      "classes": ["PALADIN"],
-      "min_level": 60,
-      "professions": [],
-      "note": {"de": "Eine zweite Quelle nennt 45–70.", "en": "A second source says 45–70."},
-      "source": "Vi.ki; ConquestCapped"
+      "note": {
+        "de": "Seit der Jäger-Abschwächung vom 4.12. (Arkaner Schuss etwa 30 % schwächer, Salve mit 30 s Abklingzeit) hat niemand den Lauf neu gemessen. Braucht den Mondsichelschlüssel und pro Lauf eine Große Zephyriumladung oder einen Echtsilberdietrich.",
+        "en": "Nobody has re-timed the run since the Hunter nerfs of 4 Dec (Arcane Shot about 30% weaker, Volley on a 30 s cooldown). Needs the Crescent Key and, each run, a Large Seaforium Charge or a Truesilver Skeleton Key."
+      },
+      "source": "ConquestCapped; Vi.ki · Vonahbi, 2026-11-14",
+      "why": {
+        "de": "Der Jäger umgeht die Wachen, tötet nur König Gordok und öffnet die Tributtruhe: etwa 20–25 Gold in 10–15 Minuten, 3–4 Läufe pro Stunde. Die Ausrüstung aus der Truhe ist beim Aufheben gebunden und geht zum Händler (blaue Teile 1,7–7,2 Gold). Ins Auktionshaus kommen die seltenen Funde: Klassenbücher, Nostros Kompendium und die Umhang-Muster aus Knot Zwingschraubs Truhe.",
+        "en": "The Hunter gets past the guards, kills only King Gordok and opens the tribute chest: about 20–25 gold in 10–15 minutes, 3–4 runs an hour. The chest's gear binds on pickup and is vendored (blues 1.7–7.2 gold). The rare finds go to the auction house: class books, Nostro's Compendium and the cloak patterns from Knot Thimblejack's Cache."
+      },
+      "links": [
+        {
+          "title": "Vonahbi: The BEST Solo Gold Farm in WoW Forever? Dire Maul Tribute!",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=IbrzU-zdfI0&t=447s"
+        },
+        {
+          "title": "ConquestCapped: Hunter tribute run",
+          "kind": "guide",
+          "url": "https://conquestcapped.com/guides/wow-forever/hunter-tribute-run/"
+        }
+      ],
+      "items": [
+        {
+          "id": 18401,
+          "name": {
+            "en": "Nostro's Compendium of Dragon Slaying"
+          }
+        },
+        {
+          "id": 18519,
+          "name": {
+            "en": "Pattern: Shifting Cloak"
+          }
+        },
+        {
+          "id": 18517,
+          "name": {
+            "en": "Pattern: Chromatic Cloak"
+          }
+        },
+        {
+          "id": 18361,
+          "name": {
+            "en": "The Greatest Race of Hunters"
+          }
+        }
+      ]
     },
     {
       "id": "air-elementals",
-      "name": {"de": "Luftelementare für Essenz der Luft", "en": "Air elementals for Essence of Air"},
-      "place": {"de": "", "en": ""},
-      "gold": [60, 70],
+      "name": {
+        "de": "Luftelementare für Essenz der Luft",
+        "en": "Air elementals for Essence of Air"
+      },
+      "place": {
+        "de": "Silithus",
+        "en": "Silithus"
+      },
+      "gold": [
+        18,
+        70
+      ],
       "classes": [],
       "min_level": 55,
       "professions": [],
-      "note": {"de": "Wert einer guten Stunde.", "en": "Figure for a good hour."},
-      "source": "Vi.ki · Civerste, 2026-11-20"
+      "note": {
+        "de": "Hängt ganz am Preis der Essenz: 60–70 war eine gute Stunde bei 7–8 Gold pro Essenz; bei 2 Gold bleiben etwa 18. Vor dem Farmen den Preis prüfen.",
+        "en": "Depends entirely on the essence price: 60–70 was a good hour at 7–8 gold an essence; at 2 gold about 18 is left. Check the price before farming."
+      },
+      "source": "Vi.ki · Civerste, 2026-11-20; ConquestCapped",
+      "why": {
+        "de": "Die Luftelementare im Nordwesten und in der Mitte von Silithus (Dust Stormers, Cyclone Warriors) lassen Essenz der Luft fallen, etwa eine auf 20 Tode; sie wird im Auktionshaus verkauft, dazu etwas Elementarluft. Der Preis schwankte im November zwischen 2 und 8 Gold, die Funde kommen schubweise, und der Platz ist umkämpft. Nahkämpfer und Begleiter-Klassen tun sich schwer.",
+        "en": "The air elementals in the north-west and centre of Silithus (Dust Stormers, Cyclone Warriors) drop Essence of Air, about one in 20 kills; it is sold at the auction house, with a little Elemental Air. The price swung between 2 and 8 gold in November, the drops come in streaks, and the spot is contested. Melee and pet classes struggle."
+      },
+      "links": [
+        {
+          "title": "Civerste: Best Gold Farms for Dads! (Level 43–60)",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=1eEBjOPVWPY&t=109s"
+        },
+        {
+          "title": "ConquestCapped: Elemental Farming Guide",
+          "kind": "guide",
+          "url": "https://conquestcapped.com/guides/wow-forever/elemental-farming/"
+        },
+        {
+          "title": "Pixel & Profit: The Best Level 60 Farms, Ranked",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=jIfsa8xe8Fc&t=221s"
+        }
+      ],
+      "items": [
+        {
+          "id": 7082,
+          "name": {
+            "de": "Essenz der Luft",
+            "en": "Essence of Air"
+          }
+        },
+        {
+          "id": 7069,
+          "name": {
+            "de": "Elementarluft",
+            "en": "Elemental Air"
+          }
+        },
+        {
+          "id": 7081,
+          "name": {
+            "en": "Breath of Wind"
+          }
+        }
+      ]
     },
     {
       "id": "scorpok-blasted-lands",
-      "name": {"de": "Skorpokstecher", "en": "Scorpok Stingers"},
-      "place": {"de": "Verwüstete Lande", "en": "Blasted Lands"},
-      "gold": [43, 65],
+      "name": {
+        "de": "Skorpokstecher",
+        "en": "Scorpok Stingers"
+      },
+      "place": {
+        "de": "Verwüstete Lande",
+        "en": "Blasted Lands"
+      },
+      "gold": [
+        43,
+        65
+      ],
       "classes": [],
       "min_level": 60,
       "professions": [],
-      "note": {"de": "", "en": ""},
-      "source": "ConquestCapped"
+      "note": {
+        "de": "Der Wert ist gerechnet (54 Silber mal 80–120 Tode), nicht gemessen. Eine gemessene Stunde mit allen fünf Quest-Tieren der Verwüsteten Lande brachte etwa 75.",
+        "en": "The figure is calculated (54 silver times 80–120 kills), not measured. A measured hour on all five Blasted Lands quest beasts made about 75."
+      },
+      "source": "ConquestCapped; Vi.ki · Boophie, 2026-12-03",
+      "why": {
+        "de": "Die Skorpokstecher (Stufe 50–51) lassen bei etwa 39 % der Tode eine Skorpokschere fallen. Die Scheren verkaufen sich im Auktionshaus (zuletzt 66–83 Silber), weil die Buff-Quests der Verwüsteten Lande sie brauchen und ein verbreiteter Level-Guide zum Kauf rät. Graue Beute und, mit Kürschnerei 255, Skorpidschuppen bringen den Rest. Fällt der Scherenpreis unter etwa 30 Silber, lohnen andere Skorpide mehr.",
+        "en": "The Scorpok Stingers (level 50–51) drop a Scorpok Pincer on about 39% of kills. The pincers sell at the auction house (lately 66–83 silver) because the Blasted Lands buff quests need them and a popular leveling guide tells players to buy them. Grey loot and, with Skinning 255, Scorpid Scales make up the rest. If the pincer price falls below about 30 silver, other scorpids pay better."
+      },
+      "links": [
+        {
+          "title": "ConquestCapped: Scorpid Stinger and Scorpid Scale Farming Guide",
+          "kind": "guide",
+          "url": "https://conquestcapped.com/guides/wow-forever/scorpid-farming/"
+        },
+        {
+          "title": "Boophie: Insane WoW Forever Gold Farm: Up to 100g an Hour",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=0pLwmRIak74&t=209s"
+        }
+      ],
+      "items": [
+        {
+          "id": 8393,
+          "name": {
+            "en": "Scorpok Pincer"
+          }
+        },
+        {
+          "id": 8154,
+          "name": {
+            "de": "Skorpidschuppe",
+            "en": "Scorpid Scale"
+          }
+        }
+      ]
     },
     {
       "id": "skinning-hyjal-winterspring",
-      "name": {"de": "Hirsche am Hyjal oder Frostsäbler in Winterquell", "en": "Hyjal stags or Winterspring frostsabers"},
-      "place": {"de": "Berg Hyjal, Winterquell", "en": "Mount Hyjal, Winterspring"},
-      "gold": [60, 63],
+      "name": {
+        "de": "Hirsche am Hyjal oder Frostsäbler in Winterquell",
+        "en": "Hyjal stags or Winterspring frostsabers"
+      },
+      "place": {
+        "de": "Berg Hyjal, Winterquell",
+        "en": "Mount Hyjal, Winterspring"
+      },
+      "gold": [
+        48,
+        63
+      ],
       "classes": [],
       "min_level": 60,
-      "professions": ["skinning"],
-      "note": {"de": "", "en": ""},
-      "source": "Vi.ki · NickTew, 2026-12-02"
+      "professions": [
+        "skinning"
+      ],
+      "note": {
+        "de": "Die 60 am Hyjal waren eine Glücksstunde (sieben Teufelsbälge statt vier bis fünf); bei normalem Glück etwa 48. Hyjal braucht Kürschnerei 300.",
+        "en": "The 60 at Hyjal was a lucky hour (seven Fel Hides instead of four or five); about 48 with average luck. Hyjal needs Skinning 300."
+      },
+      "source": "Vi.ki · NickTew, 2026-12-02; Frostadamus, 2026-11-26",
+      "why": {
+        "de": "Am Hyjal erscheinen die Hirsche (Stufe 57–58) fast sofort wieder; jedes Fell gibt Teufelsleder oder Unverwüstliches Leder und selten einen Teufelsbalg (etwa 2,4 %, 4–4,9 Gold), der den größten Teil des Goldes ausmacht. In Winterquell geben die Frostsäbler Unverwüstliches Leder und Frostsäblerleder (je rund 20 Silber). Grenzen: nur 6–7 Hirsche gleichzeitig, Konkurrenz durch Questende, und der Preis des Teufelsbalgs schwankt stark.",
+        "en": "At Hyjal the stags (level 57–58) respawn almost at once; each skin gives Fel Leather or Rugged Leather and rarely a Fel Hide (about 2.4%, 4–4.9 gold), which makes up most of the gold. In Winterspring the frostsabers give Rugged Leather and Frostsaber Leather (about 20 silver each). Limits: only 6–7 stags up at a time, questers competing, and a Fel Hide price that swings hard."
+      },
+      "links": [
+        {
+          "title": "NickTew: The Best Gold Farms I Tested on Shaman",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=8FO9MYPx4vg&t=793s"
+        },
+        {
+          "title": "Frostadamus: This Gold Farm Is Better Than Dungeon Farming!",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=sWtyLZuYTrM&t=165s"
+        },
+        {
+          "title": "ConquestCapped: Fel Hide Farm: Hyjal Stag Skinning for Fel Leather",
+          "kind": "guide",
+          "url": "https://conquestcapped.com/guides/wow-forever/fel-hide-farm/"
+        }
+      ],
+      "items": [
+        {
+          "id": 248824,
+          "name": {
+            "en": "Fel Hide"
+          }
+        },
+        {
+          "id": 248825,
+          "name": {
+            "en": "Fel Leather"
+          }
+        },
+        {
+          "id": 8170,
+          "name": {
+            "de": "Unverwüstliches Leder",
+            "en": "Rugged Leather"
+          }
+        },
+        {
+          "id": 15422,
+          "name": {
+            "de": "Frostsäblerleder",
+            "en": "Frostsaber Leather"
+          }
+        }
+      ]
     },
     {
       "id": "epl-water-elementals",
-      "name": {"de": "Wasserelementare", "en": "Water elementals"},
-      "place": {"de": "Östliche Pestländer", "en": "Eastern Plaguelands"},
-      "gold": [25, 60],
+      "name": {
+        "de": "Wasserelementare",
+        "en": "Water elementals"
+      },
+      "place": {
+        "de": "Östliche Pestländer",
+        "en": "Eastern Plaguelands"
+      },
+      "gold": [
+        25,
+        60
+      ],
       "classes": [],
       "min_level": 60,
       "professions": [],
-      "note": {"de": "", "en": ""},
-      "source": "ConquestCapped"
+      "note": {
+        "de": "Sehr launisch: In einem Test vom 3.12. fielen 10 Essenzen in den ersten 116 Toden, dann keine einzige in den nächsten 199.",
+        "en": "Very streaky: in a test on 3 Dec, 10 essences dropped in the first 116 kills, then not one in the next 199."
+      },
+      "source": "ConquestCapped; Vi.ki · Empyriangaming, 2026-12-03",
+      "why": {
+        "de": "Die Wasserelementare an den Narben und am Mereldarsee in den Östlichen Pestländern (Stufe 56–58) lassen Essenz des Wassers fallen, die im Auktionshaus für Verzauberungen und Widerstandsausrüstung gekauft wird (3,5–6,6 Gold). Fast der ganze Wert ist die Essenz; Wasserkugel und Elementarwasser bringen nur Silber. Grenzen: eine niedrige, schubweise Fundrate und besetzte Plätze.",
+        "en": "The water elementals at the scars and at Lake Mereldar in the Eastern Plaguelands (level 56–58) drop Essence of Water, bought at the auction house for enchants and resistance gear (3.5–6.6 gold). Nearly all the value is the essence; Globe of Water and Elemental Water are worth silver. Limits: a low, streaky drop rate and camped spots."
+      },
+      "links": [
+        {
+          "title": "ConquestCapped: Elemental Farming Guide",
+          "kind": "guide",
+          "url": "https://conquestcapped.com/guides/wow-forever/elemental-farming/"
+        },
+        {
+          "title": "Empyriangaming: I tested the Essence of Water farm after Hotfixes",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=1kBmpZMR_30&t=881s"
+        },
+        {
+          "title": "Solheim Gaming: The BEST Goldfarms To Do If You Need Gold at 60?! (Open World)",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=h41YDIpOENw&t=127s"
+        }
+      ],
+      "items": [
+        {
+          "id": 7080,
+          "name": {
+            "de": "Essenz des Wassers",
+            "en": "Essence of Water"
+          }
+        },
+        {
+          "id": 7079,
+          "name": {
+            "de": "Wasserkugel",
+            "en": "Globe of Water"
+          }
+        },
+        {
+          "id": 7070,
+          "name": {
+            "de": "Elementarwasser",
+            "en": "Elemental Water"
+          }
+        }
+      ]
     },
     {
       "id": "brd-bosses-druid",
-      "name": {"de": "Fünf-Boss-Route", "en": "Five-boss route"},
-      "place": {"de": "Schwarzfelstiefen", "en": "Blackrock Depths"},
-      "gold": [50, 60],
-      "classes": ["DRUID"],
+      "name": {
+        "de": "Fünf-Boss-Route",
+        "en": "Five-boss route"
+      },
+      "place": {
+        "de": "Schwarzfelstiefen",
+        "en": "Blackrock Depths"
+      },
+      "gold": [
+        50,
+        60
+      ],
+      "classes": [
+        "DRUID"
+      ],
       "min_level": 60,
-      "professions": ["enchanting"],
-      "note": {"de": "Als Wilder Kampf. Ohne Verzauberkunst 35–40.", "en": "As Feral. 35–40 without Enchanting."},
-      "source": "ConquestCapped"
+      "professions": [
+        "enchanting"
+      ],
+      "note": {
+        "de": "Als Wilder Kampf. Ohne Verzauberkunst 35–40.",
+        "en": "As Feral. 35–40 without Enchanting."
+      },
+      "source": "ConquestCapped",
+      "why": {
+        "de": "Die Route: Pyromant Weisenkorn, Plugger Spazzring, Phalanx, Verek und Wärter Stilgiss in 12–15 Minuten, 4 Läufe pro Stunde. Blaue Gegenstände ab Gegenstandsstufe 56 werden zu Großen glänzenden Splittern (etwa 3 Gold), die übrigen blauen gehen zum Händler (1,7–4,2 Gold). Ins Auktionshaus kommen die Formel für Feurige Waffe und der Bauplan für Goblin-Überbrückungskabel XL.",
+        "en": "The route: Pyromancer Loregrain, Plugger Spazzring, Phalanx, Verek and Warder Stilgiss in 12–15 minutes, 4 runs an hour. Blue items of item level 56 and up become Large Brilliant Shards (about 3 gold), the other blues are vendored (1.7–4.2 gold). The Fiery Weapon formula and the Goblin Jumper Cables XL schematic go to the auction house."
+      },
+      "links": [
+        {
+          "title": "ConquestCapped: Druid Gold Farm in Blackrock Depths",
+          "kind": "guide",
+          "url": "https://conquestcapped.com/guides/wow-forever/druid-gold-farm/"
+        }
+      ],
+      "items": [
+        {
+          "id": 14344,
+          "name": {
+            "de": "Großer glänzender Splitter",
+            "en": "Large Brilliant Shard"
+          }
+        },
+        {
+          "id": 14343,
+          "name": {
+            "de": "Kleiner glänzender Splitter",
+            "en": "Small Brilliant Shard"
+          }
+        },
+        {
+          "id": 11207,
+          "name": {
+            "de": "Formel: Waffe - Feurige Waffe",
+            "en": "Formula: Enchant Weapon - Fiery Weapon"
+          }
+        },
+        {
+          "id": 18653,
+          "name": {
+            "de": "Bauplan: Goblin-Überbrückungskabel XL",
+            "en": "Schematic: Goblin Jumper Cables XL"
+          }
+        }
+      ]
     },
     {
       "id": "kroldok-warrior",
-      "name": {"de": "Kompletter Durchlauf", "en": "Full clear"},
-      "place": {"de": "Krol'dok Stronghold", "en": "Krol'dok Stronghold"},
-      "gold": [45, 55],
-      "classes": ["WARRIOR"],
+      "name": {
+        "de": "Kompletter Durchlauf",
+        "en": "Full clear"
+      },
+      "place": {
+        "de": "Krol'dok Stronghold",
+        "en": "Krol'dok Stronghold"
+      },
+      "gold": [
+        45,
+        55
+      ],
+      "classes": [
+        "WARRIOR"
+      ],
       "min_level": 60,
       "professions": [],
-      "note": {"de": "", "en": ""},
-      "source": "ConquestCapped"
+      "note": {
+        "de": "Der Guide nennt für einen Durchlauf mal 50 Minuten, mal fast zwei Stunden; im zweiten Fall halbiert sich der Wert.",
+        "en": "The guide gives 50 minutes for a clear in one place and nearly two hours in another; in the second case the figure halves."
+      },
+      "source": "ConquestCapped",
+      "why": {
+        "de": "Ein kompletter Solo-Durchlauf durch die Elitegegner (Stufe 40–45) bringt laut Guide etwa 12 Gold Münzen, 25–30 Gold Händlerbeute und 15–20 Gold an Plattenteilen fürs Auktionshaus. Der Wert steckt in den drei Teilen der Krol'dok Warplate (je etwa 1 % pro Elitegegner, 7–10 Gold) und den selteneren Supreme Smasher und Guise of Battle. Ein Durchlauf dauert etwa eine Stunde, die Besuchsgrenze spielt keine Rolle.",
+        "en": "A full solo clear of the elites (level 40–45) pays, per the guide, about 12 gold of coin, 25–30 gold of vendor loot and 15–20 gold of plate for the auction house. The value is in the three Krol'dok Warplate pieces (about 1% each per elite, 7–10 gold) and the rarer Supreme Smasher and Guise of Battle. A clear takes about an hour, so the entry cap does not matter."
+      },
+      "links": [
+        {
+          "title": "ConquestCapped: Warrior Gold Farm in Krol'dok Stronghold",
+          "kind": "guide",
+          "url": "https://conquestcapped.com/guides/wow-forever/warrior-gold-farm/"
+        }
+      ],
+      "items": [
+        {
+          "id": 287013,
+          "name": {
+            "en": "Krol'dok Warplate Legplates"
+          }
+        },
+        {
+          "id": 287014,
+          "name": {
+            "en": "Krol'dok Warplate Pauldrons"
+          }
+        },
+        {
+          "id": 287012,
+          "name": {
+            "en": "Krol'dok Warplate Gauntlets"
+          }
+        },
+        {
+          "id": 287015,
+          "name": {
+            "en": "Supreme Smasher"
+          }
+        },
+        {
+          "id": 287011,
+          "name": {
+            "en": "Guise of Battle"
+          }
+        }
+      ]
     },
     {
       "id": "uldaman-hunter",
-      "name": {"de": "Flächen-Farm", "en": "AoE farm"},
-      "place": {"de": "Uldaman", "en": "Uldaman"},
-      "gold": [52, 52],
-      "classes": ["HUNTER"],
+      "name": {
+        "de": "Flächen-Farm",
+        "en": "AoE farm"
+      },
+      "place": {
+        "de": "Uldaman",
+        "en": "Uldaman"
+      },
+      "gold": [
+        52,
+        52
+      ],
+      "classes": [
+        "HUNTER"
+      ],
       "min_level": 60,
       "professions": [],
-      "note": {"de": "Wert vom 30.11., vor der Jäger-Abschwächung vom 4.12.",
-               "en": "Figure from 30 Nov, before the 4 Dec Hunter nerfs."},
-      "source": "Vi.ki · Topfrag, 2026-11-30"
+      "note": {
+        "de": "Wert vom 30.11. Die Farm braucht Salve, die seit dem 4.12. eine Abklingzeit von 30 s hat; ob sie noch geht, ist offen.",
+        "en": "Figure from 30 Nov. The farm needs Volley, which has had a 30 s cooldown since 4 Dec; whether it still works is open."
+      },
+      "source": "Vi.ki · Topfrag, 2026-11-30",
+      "why": {
+        "de": "Durch den Hintereingang von Uldaman werden Wildtiere und Fledermäuse in Spreng- und Frostfallen gezogen und mit Salve erledigt. Gemessen wurden 52 Gold pro Stunde über vier Läufe (zwischen 40 und 65). Keine Quelle schlüsselt die Beute auf; das Leder lohnt laut dem Video das Häuten kaum.",
+        "en": "Through Uldaman's back door, beasts and bats are pulled into Explosive and Frost Traps and finished with Volley. Measured: 52 gold an hour over four runs (between 40 and 65). No source breaks the loot down; the leather is barely worth skinning according to the video."
+      },
+      "links": [
+        {
+          "title": "Topfrag: Hunter AOE Gold Farm 50G per Hour WoW Forever",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=m9BtnJtyCyc&t=885s"
+        },
+        {
+          "title": "Vi.ki: Best Gold Farm for Each Class",
+          "kind": "guide",
+          "url": "https://wowforever.vi.ki/best-gold-farm-for-each-class"
+        }
+      ]
     },
     {
       "id": "hyjal-fishing",
-      "name": {"de": "Elementarwasser-Schwärme", "en": "Elemental water pools"},
-      "place": {"de": "Berg Hyjal", "en": "Mount Hyjal"},
-      "gold": [50, 50],
+      "name": {
+        "de": "Elementarwasser-Schwärme",
+        "en": "Elemental water pools"
+      },
+      "place": {
+        "de": "Berg Hyjal",
+        "en": "Mount Hyjal"
+      },
+      "gold": [
+        50,
+        50
+      ],
       "classes": [],
       "min_level": 60,
-      "professions": ["fishing"],
-      "note": {"de": "", "en": ""},
-      "source": "Vi.ki · Kaghoegaming, 2026-11-29"
+      "professions": [
+        "fishing"
+      ],
+      "note": {
+        "de": "Braucht Angeln 300+ mit Ködern und die Vermächtnis-Talente Luremaster und Master Chef. Die Schwärme erscheinen nur alle 1–1,5 Stunden neu. Eine einzige Quelle.",
+        "en": "Needs Fishing 300+ with lures and the Legacy perks Luremaster and Master Chef. The pools respawn only every 1–1.5 hours. A single source."
+      },
+      "source": "Vi.ki · Kaghoegaming, 2026-11-29",
+      "why": {
+        "de": "Die Elementarwasser-Schwärme auf dem See unter dem Gipfel geben Essenz des Wassers, Wasserkugeln und Elementarwasser; in der gemessenen Sitzung waren fünf Essenzen 37 Gold wert. Der Rest der 60–65 Gold in 75 Minuten kam vom Kochen der nebenbei gefangenen Fische. Elitegegner der Stufe 60 patrouillieren am Ufer.",
+        "en": "The elemental water pools on the lake below the summit give Essence of Water, Globes of Water and Elemental Water; in the measured session five essences were worth 37 gold. The rest of the 60–65 gold in 75 minutes came from cooking the fish caught alongside. Level 60 elites patrol the shore."
+      },
+      "links": [
+        {
+          "title": "Kaghoegaming: Wow Forever Best Fishing Farm In The Game",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=APZuVquVwKg&t=929s"
+        },
+        {
+          "title": "Vi.ki: Best Fishing Gold Farms",
+          "kind": "guide",
+          "url": "https://wowforever.vi.ki/best-fishing-gold-farms"
+        }
+      ],
+      "items": [
+        {
+          "id": 7080,
+          "name": {
+            "de": "Essenz des Wassers",
+            "en": "Essence of Water"
+          }
+        },
+        {
+          "id": 7079,
+          "name": {
+            "de": "Wasserkugel",
+            "en": "Globe of Water"
+          }
+        },
+        {
+          "id": 7070,
+          "name": {
+            "de": "Elementarwasser",
+            "en": "Elemental Water"
+          }
+        }
+      ]
     },
     {
       "id": "maraudon-druid",
-      "name": {"de": "Vier Bosse", "en": "Four bosses"},
-      "place": {"de": "Maraudon", "en": "Maraudon"},
-      "gold": [45, 50],
-      "classes": ["DRUID"],
+      "name": {
+        "de": "Vier Bosse",
+        "en": "Four bosses"
+      },
+      "place": {
+        "de": "Maraudon",
+        "en": "Maraudon"
+      },
+      "gold": [
+        45,
+        50
+      ],
+      "classes": [
+        "DRUID"
+      ],
       "min_level": 60,
       "professions": [],
-      "note": {"de": "Als Wilder Kampf.", "en": "As Feral."},
-      "source": "ConquestCapped"
+      "note": {
+        "de": "Als Wilder Kampf. Braucht das Szepter von Celebras.",
+        "en": "As Feral. Needs the Scepter of Celebras."
+      },
+      "source": "ConquestCapped; Vi.ki · Lederen, 2026-11-27",
+      "why": {
+        "de": "Prinzessin Theradras, Faulschnapper, Tüftler Gizlock und wahlweise Erdrutsch lassen je einen blauen, beim Aufheben gebundenen Gegenstand fallen, der zum Händler geht (1,8–3,5 Gold), zusammen etwa 9 Gold pro Lauf ohne Erdrutsch. Entzaubern lohnt nicht: Die Teile geben nur Kleine glänzende Splitter. Ein Lauf mit Erdrutsch dauert 15–17 Minuten, etwa 4 pro Stunde.",
+        "en": "Princess Theradras, Rotgrip, Tinkerer Gizlock and optionally Landslide each drop a blue bind-on-pickup item that is vendored (1.8–3.5 gold), about 9 gold a run without Landslide. Disenchanting does not pay: the items only give Small Brilliant Shards. A run with Landslide takes 15–17 minutes, about 4 an hour."
+      },
+      "links": [
+        {
+          "title": "Lederen: Feral druid solo 4 bosses in Maraudon for gold 50g/hr",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=ht3CrjrwbdY&t=219s"
+        },
+        {
+          "title": "ConquestCapped: Maraudon Solo Gold Farm Route",
+          "kind": "guide",
+          "url": "https://conquestcapped.com/guides/wow-forever/maraudon-solo-farm/"
+        }
+      ]
     },
     {
       "id": "dmn-hyenas-mage",
-      "name": {"de": "Hyänen-Pulls", "en": "Hyena pulls"},
-      "place": {"de": "Düsterbruch Nord", "en": "Dire Maul North"},
-      "gold": [35, 50],
-      "classes": ["MAGE"],
+      "name": {
+        "de": "Hyänen-Pulls mit Kürschnerei",
+        "en": "Hyena pulls with Skinning"
+      },
+      "place": {
+        "de": "Düsterbruch Nord",
+        "en": "Dire Maul North"
+      },
+      "gold": [
+        32,
+        50
+      ],
+      "classes": [
+        "MAGE"
+      ],
       "min_level": 60,
-      "professions": ["skinning"],
-      "note": {"de": "Als Frost. Kürschnerei nennt nur eine der Quellen.", "en": "As Frost. Only one source asks for Skinning."},
-      "source": "ConquestCapped"
+      "professions": [
+        "skinning"
+      ],
+      "note": {
+        "de": "Als Frost. Ohne Kürschnerei (285–295) lohnt es nicht. Einige Spieler messen nur 32–35.",
+        "en": "As Frost. Not worth doing without Skinning (285–295). Some players measure only 32–35."
+      },
+      "source": "ConquestCapped",
+      "why": {
+        "de": "Die Gordokhyänen (Stufe 57–59) werden zusammengezogen und gehäutet: etwa vier von fünf geben 1–2 Unverwüstliches Leder, dazu graue Beute für den Händler; ein gehäutetes Tier ist rund 30 Silber wert. Wache Mol'dar bringt 3–5 Gold durch blaue Waffen für den Händler. Ein Lauf dauert etwa 12 Minuten, also genau die 5 erlaubten Besuche pro Stunde; diese Grenze hat die Farm am 20.11. halbiert.",
+        "en": "The Gordok hyenas (level 57–59) are pulled together and skinned: about four in five give 1–2 Rugged Leather, plus grey loot for the vendor; a skinned hyena is worth about 30 silver. Guard Mol'dar adds 3–5 gold through blue weapons for the vendor. A run takes about 12 minutes, exactly the 5 entries allowed an hour; that cap halved the farm on 20 Nov."
+      },
+      "links": [
+        {
+          "title": "ConquestCapped: Mage AoE Farming Guide",
+          "kind": "guide",
+          "url": "https://conquestcapped.com/guides/wow-forever/mage-aoe-farming/"
+        }
+      ],
+      "items": [
+        {
+          "id": 8170,
+          "name": {
+            "de": "Unverwüstliches Leder",
+            "en": "Rugged Leather"
+          }
+        }
+      ]
     },
     {
       "id": "maraudon-priest-warlock",
-      "name": {"de": "Die letzten Bosse", "en": "Last bosses"},
-      "place": {"de": "Maraudon", "en": "Maraudon"},
-      "gold": [45, 45],
-      "classes": ["PRIEST", "WARLOCK"],
+      "name": {
+        "de": "Die letzten Bosse",
+        "en": "Last bosses"
+      },
+      "place": {
+        "de": "Maraudon",
+        "en": "Maraudon"
+      },
+      "gold": [
+        45,
+        45
+      ],
+      "classes": [
+        "PRIEST",
+        "WARLOCK"
+      ],
       "min_level": 60,
       "professions": [],
-      "note": {"de": "Priester als Schatten.", "en": "Priest as Shadow."},
-      "source": "Vi.ki; ConquestCapped"
+      "note": {
+        "de": "Priester als Schatten. Für den Hexenmeister gibt es nur eine Quelle. Zum Zurücksetzen braucht man einen zweiten Charakter als Gruppenleiter außerhalb.",
+        "en": "Priest as Shadow. The Warlock figure has one source only. Resetting needs a second character as party leader outside."
+      },
+      "source": "Vi.ki · Toleduck, 2026-11-23; ConquestCapped",
+      "why": {
+        "de": "Das Szepter von Celebras führt direkt zu den letzten drei Bossen (Gizlock, Faulschnapper, Theradras). Ihre blauen, beim Aufheben gebundenen Gegenstände gehen zum Händler: etwa 9 Gold pro Lauf samt Münzen, grünen Gegenständen und Stoff. Ein Lauf dauert 10–12 Minuten, also 5 pro Stunde, mehr erlaubt die Besuchsgrenze nicht. Mit Bergbau etwa 50.",
+        "en": "The Scepter of Celebras leads straight to the last three bosses (Gizlock, Rotgrip, Theradras). Their blue bind-on-pickup items are vendored: about 9 gold a run with coin, greens and cloth. A run takes 10–12 minutes, so 5 an hour, and the entry cap allows no more. About 50 with Mining."
+      },
+      "links": [
+        {
+          "title": "Toleduck: Make 50-60g/hr With This Solo Maraudon Route",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=yTdwrGYOpNY&t=111s"
+        },
+        {
+          "title": "ConquestCapped: Priest gold farm in Maraudon",
+          "kind": "guide",
+          "url": "https://conquestcapped.com/guides/wow-forever/priest-gold-farm/"
+        },
+        {
+          "title": "ConquestCapped: Warlock Gold Farm in Maraudon",
+          "kind": "guide",
+          "url": "https://conquestcapped.com/guides/wow-forever/warlock-gold-farm/"
+        }
+      ]
     },
     {
       "id": "timbermaw-warlock",
-      "name": {"de": "Holzschlundfurbolgs", "en": "Timbermaw furbolgs"},
-      "place": {"de": "", "en": ""},
-      "gold": [36, 36],
-      "classes": ["WARLOCK"],
-      "min_level": 60,
+      "name": {
+        "de": "Furbolgs in Azshara",
+        "en": "Furbolgs in Azshara"
+      },
+      "place": {
+        "de": "Azshara",
+        "en": "Azshara"
+      },
+      "gold": [
+        36,
+        50
+      ],
+      "classes": [
+        "WARLOCK"
+      ],
+      "min_level": 55,
       "professions": [],
-      "note": {"de": "", "en": ""},
-      "source": "Vi.ki"
-    },
-    {
-      "id": "zf-aoe-mage",
-      "name": {"de": "Flächen-Pulls", "en": "AoE pulls"},
-      "place": {"de": "Zul'Farrak", "en": "Zul'Farrak"},
-      "gold": [40, 50],
-      "classes": ["MAGE"],
-      "min_level": 40,
-      "professions": [],
-      "note": {"de": "Als Frost. Bringt nebenbei Erfahrung.", "en": "As Frost. Gives experience on the side."},
-      "source": "ConquestCapped"
+      "note": {
+        "de": "Gemessen: 72 Gold in zwei Stunden (36 pro Stunde); der Ersteller selbst nennt etwa 50. Bringt nebenbei Ruf bei der Holzschlundfeste.",
+        "en": "Measured: 72 gold in two hours (36 an hour); the creator himself says about 50. Gives Timbermaw Hold reputation on the side."
+      },
+      "source": "Vi.ki · Cengo, 2026-11-20",
+      "why": {
+        "de": "Ein Hexenmeister farmte ab Stufe 55 zwei Stunden lang Furbolgs in Azshara: 59 Gold an Gegenständen und 13 Gold Münzen, dazu bis zu 2.500 Ruf pro Stunde. Keine Quelle schlüsselt auf, welche Gegenstände das Gold brachten; das Video zeigt die genauen Gegner.",
+        "en": "A Warlock farmed furbolgs in Azshara for two hours from level 55: 59 gold of items and 13 gold of coin, plus up to 2,500 reputation an hour. No source breaks down which items made the gold; the video shows the exact mobs."
+      },
+      "links": [
+        {
+          "title": "Cengo: 50g/hour 2000rep/hour timbermaw hold farm in Azshara | Warlock",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=YF7j95wqPys&t=191s"
+        },
+        {
+          "title": "Vi.ki: Best Gold Farm for Each Class",
+          "kind": "guide",
+          "url": "https://wowforever.vi.ki/best-gold-farm-for-each-class"
+        }
+      ]
     },
     {
       "id": "arathi-herbs",
-      "name": {"de": "Kräuter sammeln", "en": "Herb gathering"},
-      "place": {"de": "Arathihochland", "en": "Arathi Highlands"},
-      "gold": [0, 45],
+      "name": {
+        "de": "Kräuter sammeln",
+        "en": "Herb gathering"
+      },
+      "place": {
+        "de": "Arathihochland",
+        "en": "Arathi Highlands"
+      },
+      "gold": [
+        0,
+        45
+      ],
       "classes": [],
       "min_level": 30,
-      "professions": ["herbalism"],
-      "note": {"de": "Bei Witherbark Village, mit Kräuterkunde 160. Der Wert gilt nur, wenn Kräuter teuer sind.",
-               "en": "At Witherbark Village, with Herbalism 160. The figure only holds while herbs are expensive."},
-      "source": "ConquestCapped"
+      "professions": [
+        "herbalism"
+      ],
+      "note": {
+        "de": "Am schwächsten belegt: eine einzelne Tabellenzeile ohne Messung. Bei Witherbark Village, mit Kräuterkunde 160 und dem Vermächtnis-Talent Bountiful Harvest. Der Wert gilt nur, wenn Kräuter teuer sind.",
+        "en": "The weakest-sourced entry: a single table row without a measurement. At Witherbark Village, with Herbalism 160 and the Legacy perk Bountiful Harvest. The figure only holds while herbs are expensive."
+      },
+      "source": "ConquestCapped",
+      "why": {
+        "de": "Im Arathihochland wachsen Blassblatt, Golddorn, Wildstahlblume und Khadgars Schnurrbart. Das Talent Bountiful Harvest gibt beim Sammeln bis zu doppelt so viele seltene Zusatzmaterialien. Der Ertrag hängt ganz an den Kräuterpreisen, und ein Kraut kann in zwei Tagen mehr als die Hälfte seines Preises verlieren.",
+        "en": "The Arathi Highlands grow Fadeleaf, Goldthorn, Wild Steelbloom and Khadgar's Whisker. The Bountiful Harvest perk gives up to twice as many Scarce extra materials when gathering. The income depends entirely on herb prices, and a herb can lose more than half its price in two days."
+      },
+      "links": [
+        {
+          "title": "ConquestCapped: Best Solo Gold Farming Class (leveling farms table)",
+          "kind": "guide",
+          "url": "https://conquestcapped.com/guides/wow-forever/wow-forever-solo-farming/"
+        },
+        {
+          "title": "ConquestCapped: Herbalism guide",
+          "kind": "guide",
+          "url": "https://conquestcapped.com/guides/wow-forever/wow-forever-herbalism/"
+        }
+      ],
+      "items": [
+        {
+          "id": 3818,
+          "name": {
+            "de": "Blassblatt",
+            "en": "Fadeleaf"
+          }
+        },
+        {
+          "id": 3821,
+          "name": {
+            "de": "Golddorn",
+            "en": "Goldthorn"
+          }
+        }
+      ]
     },
     {
       "id": "tanaris-surf-gliders",
-      "name": {"de": "Surf-Glider-Schildkröten", "en": "Surf Glider turtles"},
-      "place": {"de": "Tanaris, Südküste", "en": "Tanaris, south shore"},
-      "gold": [41, 42],
+      "name": {
+        "de": "Surf-Glider-Schildkröten",
+        "en": "Surf Glider turtles"
+      },
+      "place": {
+        "de": "Tanaris, Südküste",
+        "en": "Tanaris, south shore"
+      },
+      "gold": [
+        41,
+        42
+      ],
       "classes": [],
       "min_level": 48,
-      "professions": ["skinning", "mining"],
-      "note": {"de": "Ohne Berufe gut 20.", "en": "A little over 20 without professions."},
-      "source": "Vi.ki · Frostadamus, 2026-11-14; ConquestCapped"
+      "professions": [
+        "skinning",
+        "mining"
+      ],
+      "note": {
+        "de": "Mit Kürschnerei und Bergbau. Ohne Berufe nur 10–12, mit Kürschnerei allein etwa 20.",
+        "en": "With Skinning and Mining. Only 10–12 without professions, about 20 with Skinning alone."
+      },
+      "source": "Vi.ki · Frostadamus, 2026-11-14; ConquestCapped",
+      "why": {
+        "de": "Die Surf Glider (Stufe 48–50) an der Südküste hinter den Piraten geben graue Beute für etwa 6 Silber pro Tod, Schildkrötenfleisch, Schildkrötenschuppen (8 %) und Großmaulmuscheln (29 %), in denen eine Goldene Perle (2,7–5 Gold) stecken kann. Kürschnerei bringt Dickes und Unverwüstliches Leder, Bergbau das Erz am Strand; dazu rund 25.000 Erfahrung pro Stunde. Der Ertrag hängt nicht an einem einzelnen Glücksfund.",
+        "en": "The Surf Gliders (level 48–50) on the south shore past the pirates give grey loot worth about 6 silver a kill, Turtle Meat, Turtle Scales (8%) and Big-mouth Clams (29%) that can hold a Golden Pearl (2.7–5 gold). Skinning adds Thick and Rugged Leather, Mining the ore along the beach; plus about 25,000 experience an hour. The income does not hang on one lucky drop."
+      },
+      "links": [
+        {
+          "title": "Frostadamus: This Gold Farm Is WAY Better Than I Expected",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=PNahv3ESiGQ&t=19s"
+        },
+        {
+          "title": "Cynara: NEW Gold Farms (WoW Forever)",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=G3VrXE5Zsu8&t=167s"
+        },
+        {
+          "title": "ConquestCapped: Gold Farming Guide (Surf Gliders)",
+          "kind": "guide",
+          "url": "https://conquestcapped.com/guides/wow-forever/wow-forever-gold-farming/"
+        }
+      ],
+      "items": [
+        {
+          "id": 13926,
+          "name": {
+            "de": "Goldene Perle",
+            "en": "Golden Pearl"
+          }
+        },
+        {
+          "id": 8167,
+          "name": {
+            "de": "Schildkrötenschuppe",
+            "en": "Turtle Scale"
+          }
+        },
+        {
+          "id": 4304,
+          "name": {
+            "de": "Dickes Leder",
+            "en": "Thick Leather"
+          }
+        },
+        {
+          "id": 8170,
+          "name": {
+            "de": "Unverwüstliches Leder",
+            "en": "Rugged Leather"
+          }
+        }
+      ]
     },
     {
       "id": "riverglades-coyotes",
-      "name": {"de": "Kojoten südlich von Wheeler's Grange", "en": "Coyotes south of Wheeler's Grange"},
-      "place": {"de": "Riverglades", "en": "Riverglades"},
-      "gold": [13, 14],
+      "name": {
+        "de": "Kojoten südlich von Wheeler's Grange",
+        "en": "Coyotes south of Wheeler's Grange"
+      },
+      "place": {
+        "de": "Riverglades",
+        "en": "Riverglades"
+      },
+      "gold": [
+        13,
+        14
+      ],
       "classes": [],
-      "min_level": 30,
+      "min_level": 35,
       "professions": [],
-      "note": {"de": "", "en": ""},
-      "source": "Vi.ki · zezsigaming, 2026-11-20"
+      "note": {
+        "de": "Gemessen: 6,84 Gold in 30 Minuten. Der Ersteller nennt die Koordinaten 53,6 / 82,7.",
+        "en": "Measured: 6.84 gold in 30 minutes. The creator gives the coordinates 53.6, 82.7."
+      },
+      "source": "Vi.ki · zezsigaming, 2026-11-20",
+      "why": {
+        "de": "Die Kojoten (Stufe 36–37) in der Höhle und am Hang südlich von Wheeler's Grange erscheinen fast sofort wieder, sodass man ohne Pause töten kann. Das Gold kommt aus grauer Beute für den Händler (Schwänze und Mähnen für 7–8 Silber), dazu Fleisch und, mit Kürschnerei, Schweres und Dickes Leder fürs Auktionshaus. Der Wert pro Tod ist niedrig, dafür gibt es keine Konkurrenz.",
+        "en": "The coyotes (level 36–37) in the cave and on the slope south of Wheeler's Grange respawn almost at once, so the killing never stops. The gold comes from grey loot for the vendor (tails and manes at 7–8 silver), plus meat and, with Skinning, Heavy and Thick Leather for the auction house. The value per kill is low, but there is no competition."
+      },
+      "links": [
+        {
+          "title": "zezsigaming: WoW Forever Gold Farms ACTUALLY Tested",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=DUmEhAy-e2Y&t=436s"
+        },
+        {
+          "title": "Studen Albatroz: Top 5 Goldfarms For lvl 40 Mount In WoW Forever",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=LcqaK7fZSCg&t=264s"
+        }
+      ],
+      "items": [
+        {
+          "id": 4304,
+          "name": {
+            "de": "Dickes Leder",
+            "en": "Thick Leather"
+          }
+        },
+        {
+          "id": 12203,
+          "name": {
+            "en": "Red Wolf Meat"
+          }
+        }
+      ]
     },
     {
       "id": "coast-clams",
-      "name": {"de": "Muscheln, Kisten und Krabben an der Küste", "en": "Clams, crates and crawlers on the coast"},
-      "place": {"de": "Eschental, Sumpfland", "en": "Ashenvale, Wetlands"},
-      "gold": [8, 10],
+      "name": {
+        "de": "Muscheln, Kisten und Krabben an der Küste",
+        "en": "Clams, crates and crawlers on the coast"
+      },
+      "place": {
+        "de": "Eschental, Sumpfland",
+        "en": "Ashenvale, Wetlands"
+      },
+      "gold": [
+        8,
+        10
+      ],
       "classes": [],
       "min_level": 20,
       "professions": [],
-      "note": {"de": "Am Zoramstrand im Eschental oder an der Westküste des Sumpflands.",
-               "en": "At the Zoram Strand in Ashenvale or on the west coast of the Wetlands."},
-      "source": "Vi.ki · RageGamingVideos, 2026-11-29"
+      "note": {
+        "de": "Am Zoramstrand im Eschental (Horde) oder an der Westküste des Sumpflands (Allianz). Der Wert ist von einem Test mit Stufe 50 heruntergerechnet.",
+        "en": "At the Zoram Strand in Ashenvale (Horde) or on the west coast of the Wetlands (Alliance). The figure is scaled down from a test at level 50."
+      },
+      "source": "Vi.ki · RageGamingVideos, 2026-11-29",
+      "why": {
+        "de": "Die Krabben an der Küste lassen Fleisch und Muscheln fallen, dazu gelegentlich Kisten mit Vorräten. Es braucht keinen Beruf und geht schon mit Stufe 20–25; der Wert pro Tod ist niedrig. Dasselbe Video bewertet die Küste des Vorgebirges für Stufe 30 mit 12–13 Gold etwas höher.",
+        "en": "The crawlers on the coast drop meat and clams, and now and then supply crates. It needs no profession and works from level 20–25; the value per kill is low. The same video rates the Hillsbrad coast a little higher for level 30, at 12–13 gold."
+      },
+      "links": [
+        {
+          "title": "RageGamingVideos: The Broken Gold Farm They Don't Want You to Know About",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=6Fcxsnfs_dg&t=510s"
+        },
+        {
+          "title": "Vi.ki: Best Gold Farms Without Professions as of Dec 2, 2026",
+          "kind": "guide",
+          "url": "https://wowforever.vi.ki/best-gold-farms-without-professions-as-of-dec-2-2026"
+        }
+      ],
+      "items": [
+        {
+          "id": 2674,
+          "name": {
+            "en": "Crawler Meat"
+          }
+        }
+      ]
+    },
+    {
+      "id": "brd-coffers-rogue",
+      "name": {
+        "de": "Zwei Bosse und Reliktkästen",
+        "en": "Two bosses and Relic Coffers"
+      },
+      "place": {
+        "de": "Schwarzfelstiefen",
+        "en": "Blackrock Depths"
+      },
+      "gold": [
+        77,
+        88
+      ],
+      "classes": [
+        "ROGUE"
+      ],
+      "min_level": 60,
+      "professions": [],
+      "note": {
+        "de": "Lohnt nur, solange ein Schlüssel unter etwa 50 Silber kostet. Eine zweite Quelle rät vom Schlüsselkauf ab (Kästen brachten dort 1–13 Silber).",
+        "en": "Only pays while a key costs less than about 50 silver. A second source advises against buying keys (coffers gave 1–13 silver there)."
+      },
+      "source": "Vi.ki · Sqwurrelly, 2026-12-04; Foozy, 2026-11-30",
+      "why": {
+        "de": "Kein Taschendiebstahl: Ein auf Schaden geskillter Schurke tötet zwei Bosse und öffnet die Reliktkästen mit gekauften Schlüsseln, etwa 4 Läufe pro Stunde zu je 22–30 Gold. Die Bosse bringen blaue Gegenstände für den Händler und gelegentlich die Formel für Feurige Waffe. Die 88 Gold waren eine gemessene Stunde mit schlechten Funden; eine zweite Route kommt auf etwa 77.",
+        "en": "Not pickpocketing: a damage-specced Rogue kills two bosses and opens the Relic Coffers with bought keys, about 4 runs an hour at 22–30 gold each. The bosses give blue items for the vendor and now and then the Fiery Weapon formula. The 88 gold was one timed hour with bad drops; a second route reaches about 77."
+      },
+      "links": [
+        {
+          "title": "Sqwurrelly: Use This RELIC COFFER KEY ROGUE FARM in WoW Forever",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=JEQaJ4jHjbo&t=0s"
+        },
+        {
+          "title": "Foozy: I Optimized the BRD Rogue Gold Farm - 80g/hr",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=COf2UaKmQb4&t=12s"
+        },
+        {
+          "title": "Vi.ki: Best Rogue Gold Farms",
+          "kind": "guide",
+          "url": "https://wowforever.vi.ki/best-rogue-gold-farms"
+        }
+      ],
+      "items": [
+        {
+          "id": 11078,
+          "name": {
+            "de": "Reliktkastenschlüssel",
+            "en": "Relic Coffer Key"
+          }
+        },
+        {
+          "id": 11207,
+          "name": {
+            "de": "Formel: Waffe - Feurige Waffe",
+            "en": "Formula: Enchant Weapon - Fiery Weapon"
+          }
+        }
+      ]
+    },
+    {
+      "id": "stockade-paladin",
+      "name": {
+        "de": "Flächen-Pulls als Schutz",
+        "en": "Protection AoE pulls"
+      },
+      "place": {
+        "de": "Das Verlies (Sturmwind)",
+        "en": "The Stockade (Stormwind)"
+      },
+      "gold": [
+        60,
+        70
+      ],
+      "classes": [
+        "PALADIN"
+      ],
+      "min_level": 60,
+      "professions": [],
+      "note": {
+        "de": "Nur für die Allianz.",
+        "en": "Alliance only."
+      },
+      "source": "Vi.ki · Riyani, 2026-11-26",
+      "why": {
+        "de": "Ein Schutz-Paladin auf Stufe 60 zieht ganze Räume niedrigstufiger Gegner zusammen; der Schaden kommt von Aura und Schildstachel zurück. Etwa 13 Gold pro Lauf bei 5 Läufen pro Stunde, aus Boss-Waffen, Stoff und den Aufträgen und Kisten der Commerce Authority (30–60 Silber das Stück).",
+        "en": "A level 60 Protection Paladin pulls whole rooms of low-level enemies; the damage comes back from the aura and the shield spike. About 13 gold a run at 5 runs an hour, from boss weapons, cloth and the Commerce Authority's writs and boxes (30–60 silver each)."
+      },
+      "links": [
+        {
+          "title": "Riyani: How I Make 60-70 Gold Per Hour AOE Farming Stockades",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=5iZUquDZoeg&t=601s"
+        },
+        {
+          "title": "Vi.ki: Best Solo Dungeon Gold Farms",
+          "kind": "guide",
+          "url": "https://wowforever.vi.ki/best-solo-dungeon-gold-farms"
+        }
+      ]
+    },
+    {
+      "id": "sm-paladin",
+      "name": {
+        "de": "Flächen-Pulls als Schutz",
+        "en": "Protection AoE pulls"
+      },
+      "place": {
+        "de": "Scharlachrotes Kloster",
+        "en": "Scarlet Monastery"
+      },
+      "gold": [
+        45,
+        70
+      ],
+      "classes": [
+        "PALADIN"
+      ],
+      "min_level": 60,
+      "professions": [],
+      "note": {
+        "de": "Die Kathedrale braucht fast perfekte Ausrüstung. Der Guide nennt für sehr gute Ausrüstung inzwischen 80–100, ohne Messung.",
+        "en": "The Cathedral needs near-perfect gear. The guide now says 80–100 in very good gear, without a measurement."
+      },
+      "source": "ConquestCapped",
+      "why": {
+        "de": "Ein Schutz-Paladin auf Stufe 60 zieht ganze Räume der Scharlachroten (Stufe 33–40) in Waffenkammer und Kathedrale zusammen; Aura der Vergeltung und Schildstachel werfen den Schaden zurück, Siegel des Lichts heilt. Das Gold kommt aus beim Anlegen gebundenen Gegenständen, Stoff und Münzen, dazu eine Waffenkiste und eine Truhe, die immer da sind. Ein Lauf dauert 10–12 Minuten, also 5 pro Stunde.",
+        "en": "A level 60 Protection Paladin pulls whole rooms of Scarlet enemies (level 33–40) in the Armory and the Cathedral; Retribution Aura and a shield spike reflect the damage, Seal of Light heals. The gold comes from bind-on-equip items, cloth and coin, plus a weapon crate and a chest that are always there. A run takes 10–12 minutes, so 5 an hour."
+      },
+      "links": [
+        {
+          "title": "Jampanos: How BROKEN Is Level 60 Prot Paladin AoE Farming? - Full Guide",
+          "kind": "video",
+          "url": "https://www.youtube.com/watch?v=yJ69DtNVafg"
+        },
+        {
+          "title": "ConquestCapped: Paladin AoE Farming Guide",
+          "kind": "guide",
+          "url": "https://conquestcapped.com/guides/wow-forever/paladin-aoe-farming/"
+        }
+      ]
     }
   ]
 }

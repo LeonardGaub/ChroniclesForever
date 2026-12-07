@@ -9,7 +9,7 @@ import urllib.error
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from forever_chronicle import gold_farms, i18n  # noqa: E402
-from forever_chronicle.gold_farms import Farm, FarmList, FetchResult  # noqa: E402
+from forever_chronicle.gold_farms import Farm, FarmList, FetchResult, Item, Link  # noqa: E402
 
 
 def farm(id: str, gold: tuple[int, int], classes: tuple[str, ...] = (), level: int = 60) -> dict:
@@ -42,6 +42,15 @@ def test_bundled_list_is_complete():
         assert f.name.get("de") and f.name.get("en") and f.source
         assert set(f.note) <= {"de", "en"} and bool(f.note.get("de")) == bool(f.note.get("en"))
         assert all(p in gold_farms.PROFESSIONS for p in f.professions)
+        assert f.why.get("de") and f.why.get("en") and f.links, f"{f.id}: every farm says why it pays and where it is from"
+        assert all(item.name.get("en") for item in f.items)
+    raw_farms = {entry["id"]: entry for entry in raw["farms"]}
+    for f in found.farms:   # nothing was dropped as unreadable (a link that is not https, an item without an id)
+        assert len(f.links) == len(raw_farms[f.id]["links"]) and len(f.items) == len(raw_farms[f.id].get("items", []))
+    assert [name for name, _url in found.item_links] == ["TSM", "Wowhead"]
+    item = next(item for f in found.farms for item in f.items if item.id == 7082)
+    assert found.item_urls(item, "eu") == [("TSM", "https://tradeskillmaster.com/forever/eu/items/7082"),
+                                           ("Wowhead", "https://www.wowhead.com/forever/item=7082")]
     for lang in ("de", "en"):
         for key in [f"class.{c}" for c in gold_farms.CLASSES] + [f"gold.prof.{p}" for p in gold_farms.PROFESSIONS]:
             assert key in i18n.STRINGS[lang], key
@@ -70,6 +79,38 @@ def test_unreadable_entries_and_files():
     assert gold_farms.parse(listing("2026-12-07")) is None, "a list without farms is no list"
     assert gold_farms.parse({**listing("2026-12-07", good), "format": 2}) is None, "a newer format is refused"
     assert gold_farms.parse([]) is None and gold_farms.parse({"format": 1, "farms": [good]}) is None
+
+
+def test_reasons_links_and_items():
+    """The optional details: only https links and whole items are kept, and the item pages come from the file's
+    patterns."""
+    rich = {**farm("rich", (10, 20)), "why": {"de": "Darum.", "en": "Because."},
+            "links": [{"title": "A video", "url": "https://video.example/watch?v=1", "kind": "video"},
+                      {"title": "A guide", "url": "https://guide.example/farm"},
+                      {"title": "A film", "url": "https://film.example/", "kind": "film"},
+                      {"title": "Plain http", "url": "http://guide.example/farm"},
+                      {"title": "A script", "url": "javascript:alert(1)"},
+                      {"title": "Broken out", "url": 'https://x.example/"><b>'},
+                      {"title": "", "url": "https://guide.example/untitled"}, "text"],
+            "items": [{"id": 7082, "name": {"de": "Essenz der Luft", "en": "Essence of Air"}},
+                      {"id": 0, "name": {"en": "No id"}}, {"id": "7080", "name": {"en": "Text id"}},
+                      {"id": True, "name": {"en": "Yes"}}, {"id": 5, "name": {}}]}
+    data = {**listing("2026-12-07", rich, farm("plain", (1, 2))),
+            "item_links": [{"name": "Prices", "url": "https://prices.example/{region}/items/{id}"},
+                           {"name": "Database", "url": "https://db.example/item={id}"},
+                           {"name": "No id", "url": "https://db.example/items"},
+                           {"name": "Plain http", "url": "http://db.example/item={id}"}]}
+    found = gold_farms.parse(data)
+    rich, plain = found.farms
+    assert rich.why == {"de": "Darum.", "en": "Because."}
+    assert rich.links == (Link("A video", "https://video.example/watch?v=1", "video"),
+                          Link("A guide", "https://guide.example/farm", "guide"),
+                          Link("A film", "https://film.example/", "guide"))
+    assert rich.items == (Item(7082, {"de": "Essenz der Luft", "en": "Essence of Air"}),)
+    assert plain.why == {} and plain.links == () and plain.items == (), "an entry without details is still a farm"
+    assert found.item_urls(rich.items[0], "us") == [("Prices", "https://prices.example/us/items/7082"),
+                                                    ("Database", "https://db.example/item=7082")]
+    assert found.item_urls(rich.items[0], "moon")[0][1] == "https://prices.example/eu/items/7082", "an unknown region"
 
 
 def test_fetch_keeps_only_a_newer_list(monkeypatch):
@@ -101,11 +142,14 @@ def test_gold_page(app, ctx, imported, monkeypatch):
 
     shown = FarmList("2026-12-07", (("Guide", "https://example.org/g"),), (
         Farm("hunter", {"de": "Tribut-Run", "en": "Tribute run"}, {"de": "Düsterbruch Nord"}, 55, 90, ("HUNTER",), 60, (),
-             {"de": "Unsicher."}, "Guide A"),
+             {"de": "Unsicher."}, "Guide A", {"de": "Der Tribut bringt <viel>.", "en": "The tribute pays."},
+             (Link("Das Video", "https://video.example/watch?v=1", "video"), Link("Der Guide", "https://guide.example/t", "guide")),
+             (Item(7082, {"de": "Essenz der Luft", "en": "Essence of Air"}),)),
         Farm("turtles", {"de": "Schildkröten"}, {"de": "Tanaris"}, 41, 42, (), 1, ("skinning", "mining"), {}, ""),
         Farm("herbs", {"de": "Kräuter"}, {}, 0, 45, (), 1, ("herbalism",), {}, ""),
         Farm("mage", {"de": "Magier-Pull"}, {}, 100, 100, ("MAGE",), 1, (), {}, ""),
-        Farm("late", {"de": "Erst ab 60"}, {}, 94, 94, (), 60, (), {}, "")))
+        Farm("late", {"de": "Erst ab 60"}, {}, 94, 94, (), 60, (), {}, "")),
+        (("Preise", "https://prices.example/{region}/items/{id}"), ("Datenbank", "https://db.example/item={id}")))
     monkeypatch.setattr(gold_farms, "load", lambda: shown)
 
     window = MainWindow(ctx)
@@ -121,15 +165,36 @@ def test_gold_page(app, ctx, imported, monkeypatch):
     assert cell(0, gold_page.GOLD) == "bis 45" and cell(1, gold_page.GOLD) == "41–42"
     assert cell(1, gold_page.NEEDS) == "Kürschnerei, Bergbau" and page.table.isColumnHidden(gold_page.CLASS)
     assert "07.12.2026" in page.info.text() and "https://example.org/g" in page.info.text()
+    assert page.chosen_farm().id == "herbs" and page.details_box.title() == "Kräuter", "the best method's details"
+    assert page.details_gold.text() == "bis 45 Gold pro Stunde" and page.details.text() == "", "nothing known about it"
+    assert page.details_links.text() == ""
+    assert page.region.isHidden(), "no items: no auction house region to choose"
 
     page.everything.setChecked(True)
     assert page.title._full == "Gold farmen: alle Klassen und Stufen" and not page.table.isColumnHidden(gold_page.CLASS)
     assert [cell(r, gold_page.GOLD) for r in range(5)] == ["100", "94", "55–90", "bis 45", "41–42"]
     assert [cell(r, gold_page.CLASS) for r in range(3)] == ["Magier", "Alle", "Jäger"]
-    assert page.table.item(2, gold_page.METHOD).toolTip() == "Unsicher.\nQuelle: Guide A"
+    assert page.chosen_farm().id == "herbs", "the chosen method stays chosen when the list changes"
+
+    # The details of the chosen method: why it pays, its note, its items with their pages, its guides and videos.
+    page.table.selectRow(2)
+    details, links = page.details.text(), page.details_links.text()
+    assert page.details_box.title() == "Tribut-Run  ·  Düsterbruch Nord" and page.details_gold.text() == "55–90 Gold pro Stunde"
+    assert "Warum es sich lohnt" in details and "Der Tribut bringt &lt;viel&gt;." in details, "texts are never markup"
+    assert "Unsicher." in details and "Quelle: Guide A" in details
+    assert "Essenz der Luft" in links and 'href="https://prices.example/eu/items/7082"' in links
+    assert 'href="https://db.example/item=7082"' in links and ">Preise</a>" in links and ">Datenbank</a>" in links
+    assert '▶&nbsp;<a href="https://video.example/watch?v=1"' in links and ">Das Video</a>" in links
+    assert '<br><a href="https://guide.example/t"' in links, "a guide has no play sign"
+    assert not page.region.isHidden() and page.region.currentData() == "eu"
+    page.region.setCurrentIndex(page.region.findData("us"))
+    assert 'href="https://prices.example/us/items/7082"' in page.details_links.text()
+    assert ctx.config.extra["gold_region"] == "us", "the region is kept"
     i18n.set_language("en")
     window.show_page(page)
     assert cell(2, gold_page.METHOD) == "Tribute run" and cell(2, gold_page.CLASS) == "Hunter"
+    assert page.chosen_farm().id == "hunter" and "The tribute pays." in page.details.text()
+    assert "Essence of Air" in page.details_links.text()
     assert cell(0, gold_page.METHOD) == "Magier-Pull", "a text that exists in one language only is still shown"
     i18n.set_language("de")
     page.everything.setChecked(False)
@@ -169,4 +234,5 @@ def test_gold_page(app, ctx, imported, monkeypatch):
     monkeypatch.setattr(gold_farms, "load", lambda: FarmList())
     window.show_page(page)
     assert page.table.isHidden() and page.empty.text() == "Für diese Klasse und Stufe steht noch nichts in der Liste."
+    assert page.details_box.isHidden() and page.chosen_farm() is None
     window.close()
