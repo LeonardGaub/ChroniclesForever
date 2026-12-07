@@ -4,11 +4,12 @@ MENU_PAGES are opened from the gear menu next to the tabs. Add new pages here.""
 from .cinema import CinemaPage
 from .diagnostics import DiagnosticsPage
 from .gallery import GalleryPage
+from .gold import GoldPage
 from .home import HomePage
 from .import_page import ImportPage
 from .overview import OverviewPage
 from .settings import SettingsPage
 from .timeline import TimelinePage
 
-MAIN_PAGES = [HomePage, OverviewPage, TimelinePage, GalleryPage, CinemaPage]
+MAIN_PAGES = [HomePage, OverviewPage, TimelinePage, GalleryPage, CinemaPage, GoldPage]
 MENU_PAGES = [ImportPage, SettingsPage, DiagnosticsPage]

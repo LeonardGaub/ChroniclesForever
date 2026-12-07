@@ -1,0 +1,303 @@
+{
+  "format": 1,
+  "updated": "2026-12-07",
+  "sources": [
+    {"name": "Vi.ki", "url": "https://wowforever.vi.ki/gold-guide"},
+    {"name": "ConquestCapped", "url": "https://conquestcapped.com/guides/wow-forever/wow-forever-gold-farming/"}
+  ],
+  "farms": [
+    {
+      "id": "zf-bosses-druid",
+      "name": {"de": "Boss-Runs in Zul'Farrak", "en": "Zul'Farrak boss runs"},
+      "place": {"de": "Zul'Farrak", "en": "Zul'Farrak"},
+      "gold": [95, 105],
+      "classes": ["DRUID"],
+      "min_level": 60,
+      "professions": ["enchanting"],
+      "note": {"de": "Als Wilder Kampf. Ohne Verzauberkunst 65–75.", "en": "As Feral. 65–75 without Enchanting."},
+      "source": "Vi.ki · Spottman, 2026-12-04"
+    },
+    {
+      "id": "shapers-terrace-mage",
+      "name": {"de": "Kompletter Pull in Shaper's Terrace", "en": "Shaper's Terrace full pull"},
+      "place": {"de": "Shaper's Terrace", "en": "Shaper's Terrace"},
+      "gold": [100, 100],
+      "classes": ["MAGE"],
+      "min_level": 60,
+      "professions": [],
+      "note": {"de": "Wert vom 29.11., vor dem Hotfix vom 1.12. (Dungeon-Gegner machen 10 % mehr Schaden).",
+               "en": "Figure from 29 Nov, before the 1 Dec hotfix (dungeon enemies deal 10% more damage)."},
+      "source": "Vi.ki · Solheim Gaming, 2026-11-29"
+    },
+    {
+      "id": "zulmashar-trolls",
+      "name": {"de": "Trolle von Zul'Mashar", "en": "Zul'Mashar trolls"},
+      "place": {"de": "Östliche Pestländer", "en": "Eastern Plaguelands"},
+      "gold": [94, 94],
+      "classes": [],
+      "min_level": 60,
+      "professions": [],
+      "note": {"de": "Die Quelle nennt keine Klasse.", "en": "The source names no class."},
+      "source": "Vi.ki · Frostadamus, 2026-12-02"
+    },
+    {
+      "id": "zf-bosses-rogue",
+      "name": {"de": "Boss-Runs in Zul'Farrak", "en": "Zul'Farrak boss runs"},
+      "place": {"de": "Zul'Farrak", "en": "Zul'Farrak"},
+      "gold": [89, 89],
+      "classes": ["ROGUE"],
+      "min_level": 60,
+      "professions": ["enchanting"],
+      "note": {"de": "", "en": ""},
+      "source": "Vi.ki · Atixus, 2026-12-03"
+    },
+    {
+      "id": "brd-pickpocket-rogue",
+      "name": {"de": "Taschendiebstahl mit Relikttruhen", "en": "Pickpocketing with Relic Coffers"},
+      "place": {"de": "Schwarzfelstiefen", "en": "Blackrock Depths"},
+      "gold": [88, 88],
+      "classes": ["ROGUE"],
+      "min_level": 60,
+      "professions": [],
+      "note": {"de": "Ohne Relikttruhen 45–55. Die Quellen schwanken zwischen 45 und 100.",
+               "en": "45–55 without Relic Coffers. Sources range from 45 to 100."},
+      "source": "Vi.ki · Sqwurrelly, 2026-12-04; ConquestCapped"
+    },
+    {
+      "id": "fungal-vale-mining",
+      "name": {"de": "Bergbau-Route", "en": "Mining route"},
+      "place": {"de": "Fungal Vale", "en": "Fungal Vale"},
+      "gold": [86, 86],
+      "classes": [],
+      "min_level": 60,
+      "professions": ["mining"],
+      "note": {"de": "", "en": ""},
+      "source": "Vi.ki, 2026-11-28"
+    },
+    {
+      "id": "blackmaw-warrior",
+      "name": {"de": "Elitegegner solo", "en": "Solo elites"},
+      "place": {"de": "Blackmaw Hold", "en": "Blackmaw Hold"},
+      "gold": [80, 90],
+      "classes": ["WARRIOR"],
+      "min_level": 60,
+      "professions": [],
+      "note": {"de": "Unsicher: Laut einer anderen Quelle hat Blizzard dort am 17.11. das Gold entfernt.",
+               "en": "Uncertain: another source says Blizzard removed the gold there on 17 Nov."},
+      "source": "Vi.ki · Hardaek, 2026-12-02"
+    },
+    {
+      "id": "dmn-tribute-hunter",
+      "name": {"de": "Tribut-Run", "en": "Tribute run"},
+      "place": {"de": "Düsterbruch Nord", "en": "Dire Maul North"},
+      "gold": [55, 90],
+      "classes": ["HUNTER"],
+      "min_level": 60,
+      "professions": [],
+      "note": {"de": "Wert ohne Datum. Jäger wurden am 4.12. abgeschwächt (Salve hat 30 s Abklingzeit).",
+               "en": "Undated figure. Hunters were nerfed on 4 Dec (Volley has a 30 s cooldown)."},
+      "source": "ConquestCapped"
+    },
+    {
+      "id": "prot-aoe-paladin",
+      "name": {"de": "Flächen-Pulls als Schutz", "en": "Protection AoE pulls"},
+      "place": {"de": "z. B. Scharlachrotes Kloster", "en": "e.g. Scarlet Monastery"},
+      "gold": [60, 70],
+      "classes": ["PALADIN"],
+      "min_level": 60,
+      "professions": [],
+      "note": {"de": "Eine zweite Quelle nennt 45–70.", "en": "A second source says 45–70."},
+      "source": "Vi.ki; ConquestCapped"
+    },
+    {
+      "id": "air-elementals",
+      "name": {"de": "Luftelementare für Essenz der Luft", "en": "Air elementals for Essence of Air"},
+      "place": {"de": "", "en": ""},
+      "gold": [60, 70],
+      "classes": [],
+      "min_level": 55,
+      "professions": [],
+      "note": {"de": "Wert einer guten Stunde.", "en": "Figure for a good hour."},
+      "source": "Vi.ki · Civerste, 2026-11-20"
+    },
+    {
+      "id": "scorpok-blasted-lands",
+      "name": {"de": "Skorpokstecher", "en": "Scorpok Stingers"},
+      "place": {"de": "Verwüstete Lande", "en": "Blasted Lands"},
+      "gold": [43, 65],
+      "classes": [],
+      "min_level": 60,
+      "professions": [],
+      "note": {"de": "", "en": ""},
+      "source": "ConquestCapped"
+    },
+    {
+      "id": "skinning-hyjal-winterspring",
+      "name": {"de": "Hirsche am Hyjal oder Frostsäbler in Winterquell", "en": "Hyjal stags or Winterspring frostsabers"},
+      "place": {"de": "Berg Hyjal, Winterquell", "en": "Mount Hyjal, Winterspring"},
+      "gold": [60, 63],
+      "classes": [],
+      "min_level": 60,
+      "professions": ["skinning"],
+      "note": {"de": "", "en": ""},
+      "source": "Vi.ki · NickTew, 2026-12-02"
+    },
+    {
+      "id": "epl-water-elementals",
+      "name": {"de": "Wasserelementare", "en": "Water elementals"},
+      "place": {"de": "Östliche Pestländer", "en": "Eastern Plaguelands"},
+      "gold": [25, 60],
+      "classes": [],
+      "min_level": 60,
+      "professions": [],
+      "note": {"de": "", "en": ""},
+      "source": "ConquestCapped"
+    },
+    {
+      "id": "brd-bosses-druid",
+      "name": {"de": "Fünf-Boss-Route", "en": "Five-boss route"},
+      "place": {"de": "Schwarzfelstiefen", "en": "Blackrock Depths"},
+      "gold": [50, 60],
+      "classes": ["DRUID"],
+      "min_level": 60,
+      "professions": ["enchanting"],
+      "note": {"de": "Als Wilder Kampf. Ohne Verzauberkunst 35–40.", "en": "As Feral. 35–40 without Enchanting."},
+      "source": "ConquestCapped"
+    },
+    {
+      "id": "kroldok-warrior",
+      "name": {"de": "Kompletter Durchlauf", "en": "Full clear"},
+      "place": {"de": "Krol'dok Stronghold", "en": "Krol'dok Stronghold"},
+      "gold": [45, 55],
+      "classes": ["WARRIOR"],
+      "min_level": 60,
+      "professions": [],
+      "note": {"de": "", "en": ""},
+      "source": "ConquestCapped"
+    },
+    {
+      "id": "uldaman-hunter",
+      "name": {"de": "Flächen-Farm", "en": "AoE farm"},
+      "place": {"de": "Uldaman", "en": "Uldaman"},
+      "gold": [52, 52],
+      "classes": ["HUNTER"],
+      "min_level": 60,
+      "professions": [],
+      "note": {"de": "Wert vom 30.11., vor der Jäger-Abschwächung vom 4.12.",
+               "en": "Figure from 30 Nov, before the 4 Dec Hunter nerfs."},
+      "source": "Vi.ki · Topfrag, 2026-11-30"
+    },
+    {
+      "id": "hyjal-fishing",
+      "name": {"de": "Elementarwasser-Schwärme", "en": "Elemental water pools"},
+      "place": {"de": "Berg Hyjal", "en": "Mount Hyjal"},
+      "gold": [50, 50],
+      "classes": [],
+      "min_level": 60,
+      "professions": ["fishing"],
+      "note": {"de": "", "en": ""},
+      "source": "Vi.ki · Kaghoegaming, 2026-11-29"
+    },
+    {
+      "id": "maraudon-druid",
+      "name": {"de": "Vier Bosse", "en": "Four bosses"},
+      "place": {"de": "Maraudon", "en": "Maraudon"},
+      "gold": [45, 50],
+      "classes": ["DRUID"],
+      "min_level": 60,
+      "professions": [],
+      "note": {"de": "Als Wilder Kampf.", "en": "As Feral."},
+      "source": "ConquestCapped"
+    },
+    {
+      "id": "dmn-hyenas-mage",
+      "name": {"de": "Hyänen-Pulls", "en": "Hyena pulls"},
+      "place": {"de": "Düsterbruch Nord", "en": "Dire Maul North"},
+      "gold": [35, 50],
+      "classes": ["MAGE"],
+      "min_level": 60,
+      "professions": ["skinning"],
+      "note": {"de": "Als Frost. Kürschnerei nennt nur eine der Quellen.", "en": "As Frost. Only one source asks for Skinning."},
+      "source": "ConquestCapped"
+    },
+    {
+      "id": "maraudon-priest-warlock",
+      "name": {"de": "Die letzten Bosse", "en": "Last bosses"},
+      "place": {"de": "Maraudon", "en": "Maraudon"},
+      "gold": [45, 45],
+      "classes": ["PRIEST", "WARLOCK"],
+      "min_level": 60,
+      "professions": [],
+      "note": {"de": "Priester als Schatten.", "en": "Priest as Shadow."},
+      "source": "Vi.ki; ConquestCapped"
+    },
+    {
+      "id": "timbermaw-warlock",
+      "name": {"de": "Holzschlundfurbolgs", "en": "Timbermaw furbolgs"},
+      "place": {"de": "", "en": ""},
+      "gold": [36, 36],
+      "classes": ["WARLOCK"],
+      "min_level": 60,
+      "professions": [],
+      "note": {"de": "", "en": ""},
+      "source": "Vi.ki"
+    },
+    {
+      "id": "zf-aoe-mage",
+      "name": {"de": "Flächen-Pulls", "en": "AoE pulls"},
+      "place": {"de": "Zul'Farrak", "en": "Zul'Farrak"},
+      "gold": [40, 50],
+      "classes": ["MAGE"],
+      "min_level": 40,
+      "professions": [],
+      "note": {"de": "Als Frost. Bringt nebenbei Erfahrung.", "en": "As Frost. Gives experience on the side."},
+      "source": "ConquestCapped"
+    },
+    {
+      "id": "arathi-herbs",
+      "name": {"de": "Kräuter sammeln", "en": "Herb gathering"},
+      "place": {"de": "Arathihochland", "en": "Arathi Highlands"},
+      "gold": [0, 45],
+      "classes": [],
+      "min_level": 30,
+      "professions": ["herbalism"],
+      "note": {"de": "Bei Witherbark Village, mit Kräuterkunde 160. Der Wert gilt nur, wenn Kräuter teuer sind.",
+               "en": "At Witherbark Village, with Herbalism 160. The figure only holds while herbs are expensive."},
+      "source": "ConquestCapped"
+    },
+    {
+      "id": "tanaris-surf-gliders",
+      "name": {"de": "Surf-Glider-Schildkröten", "en": "Surf Glider turtles"},
+      "place": {"de": "Tanaris, Südküste", "en": "Tanaris, south shore"},
+      "gold": [41, 42],
+      "classes": [],
+      "min_level": 48,
+      "professions": ["skinning", "mining"],
+      "note": {"de": "Ohne Berufe gut 20.", "en": "A little over 20 without professions."},
+      "source": "Vi.ki · Frostadamus, 2026-11-14; ConquestCapped"
+    },
+    {
+      "id": "riverglades-coyotes",
+      "name": {"de": "Kojoten südlich von Wheeler's Grange", "en": "Coyotes south of Wheeler's Grange"},
+      "place": {"de": "Riverglades", "en": "Riverglades"},
+      "gold": [13, 14],
+      "classes": [],
+      "min_level": 30,
+      "professions": [],
+      "note": {"de": "", "en": ""},
+      "source": "Vi.ki · zezsigaming, 2026-11-20"
+    },
+    {
+      "id": "coast-clams",
+      "name": {"de": "Muscheln, Kisten und Krabben an der Küste", "en": "Clams, crates and crawlers on the coast"},
+      "place": {"de": "Eschental, Sumpfland", "en": "Ashenvale, Wetlands"},
+      "gold": [8, 10],
+      "classes": [],
+      "min_level": 20,
+      "professions": [],
+      "note": {"de": "Am Zoramstrand im Eschental oder an der Westküste des Sumpflands.",
+               "en": "At the Zoram Strand in Ashenvale or on the west coast of the Wetlands."},
+      "source": "Vi.ki · RageGamingVideos, 2026-11-29"
+    }
+  ]
+}

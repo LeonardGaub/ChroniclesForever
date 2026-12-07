@@ -22,7 +22,7 @@ def test_main_window_with_data(app, ctx, sv_data, db):
     assert window.char_name.text() == "Blind Bullseye"  # Forever characters have a last name
 
     assert window.current_page() is window.page("tab.home"), "the app starts on the home screen"
-    assert [b.text() for b in window.nav_buttons.values()] == ["Start", "Übersicht", "Chronik", "Galerie", "Kino"]
+    assert [b.text() for b in window.nav_buttons.values()] == ["Start", "Übersicht", "Chronik", "Galerie", "Kino", "Gold"]
     assert [a.text() for a in window.gear_actions.values()] == ["Import", "Einstellungen", "Diagnose"]
     for page in window.pages:
         window.show_page(page)

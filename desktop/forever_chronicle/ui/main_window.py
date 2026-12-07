@@ -1,5 +1,5 @@
 """Main window: character list on the left; on the right the character header, the shown page and, at the bottom
-like the game's panels, a tab per main page (Start, Übersicht, Chronik, Galerie, Karte, Berufe) and a gear menu
+like the game's panels, a tab per main page (Start, Übersicht, Chronik, Galerie, Kino, Gold) and a gear menu
 with Import, Einstellungen and Diagnose. The app starts on the home screen. Ctrl+1 ... Ctrl+6 switch the tabs.
 
 Pages ask for another page or character through AppContext.navigate / select_character (home screen cards).

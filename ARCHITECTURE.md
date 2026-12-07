@@ -175,6 +175,7 @@ export drives a silent `MusicPlayer(audible=False)` frame by frame and mixes the
 
 - Built-in sounds in `ui/assets/sounds` are synthesized by `tools/generate_sounds.py` (original, no third-party
   audio; needs `pip install -e .[tools]`). Change the script and rerun it rather than editing the files.
+| `gold_farms.py` + `gold_farms.json` | the Gold tab's list (`ui/pages/gold.py`): researched gold farming methods with gold an hour, classes and minimum level, shown for the selected character. The list is collected by hand from guide sites (raise `updated` with every new research); the tab's update button downloads the newest file from the public repository's `main` branch, so a pushed file reaches every app without a release |
 - Players can replace an effect with a WAV of the same name in `%APPDATA%\ForeverChronicle\sounds`.
 - The game's own sounds (`wow/game_sounds.py`, fileDataIDs from the community listfile) are taken from the install in a
   background thread at start and turned into WAV with `QAudioDecoder` (`sound.install_game_sounds`) into
