@@ -38,14 +38,24 @@ function Util.Pack(...)
   return { n = select("#", ...), ... }
 end
 
+-- The first n of the values, each made plain. Counted, because results may contain nils (e.g. UnitPosition in
+-- instances). No table is made: these calls run all the time (every position sample, every unit seen).
+local function plainValues(n, v, ...)
+  if n == 0 then return end
+  if Util.IsSecret(v) then v = nil end
+  if n == 1 then return v end
+  return v, plainValues(n - 1, ...)
+end
+
+local function plainResults(ok, ...)
+  if not ok then return end
+  return plainValues(select("#", ...), ...)
+end
+
 -- Like SafeValue, but returns all results, each made plain.
 function Util.SafeValues(fn, ...)
   if type(fn) ~= "function" then return end
-  -- Count with select("#"): results may contain nils (e.g. UnitPosition in instances).
-  local res = Util.Pack(pcall(fn, ...))
-  if not res[1] then return end
-  for i = 2, res.n do res[i] = Util.Plain(res[i]) end
-  return unpack(res, 2, res.n)
+  return plainResults(pcall(fn, ...))
 end
 
 -------------------------------------------------------------------------------
@@ -79,9 +89,14 @@ Util.MapType = {
 }
 
 -- The client's build number as a string (e.g. "70338"). Data recorded per build compares against it.
+-- Asked once: it cannot change while the client runs, and it is compared with every position sample.
+local clientBuild
 function Util.ClientBuild()
-  local _, build = GetBuildInfo()
-  return tostring(build)
+  if not clientBuild then
+    local _, build = GetBuildInfo()
+    clientBuild = tostring(build)
+  end
+  return clientBuild
 end
 
 -------------------------------------------------------------------------------

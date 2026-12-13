@@ -65,6 +65,11 @@ Rules:
   `FC:CurrentInstanceID()`, `FC:GetLocation()` (Core/Recorder.lua), `Util.ClientBuild()`, `Util.MapType`.
 - Handlers run in `FC:SafeCall`. An error is logged and does not break other modules.
 - Modules never talk to each other directly. They use `FC:SendMessage` / `module:RegisterMessage`.
+- Events the client sends for every unit (`UNIT_SPELLCAST_*`, `UNIT_AURA`, ...) are registered with
+  `module:RegisterUnitEvent(event, "player", handler)`, so the client only sends the player's.
+- Streams are packed in the saved file and unpacked when they are read: reach them through
+  `Storage:GetStream`, `FC:ViewStream` or `Storage.Unpack`, never through `char.streams.x.records` directly.
+  A character nobody looked at stays packed and is saved as it was loaded.
 
 ### Adding a tracker (a new stat source)
 
@@ -127,6 +132,17 @@ Instances have no position. Dungeon moments are shown at the dungeon entrance (`
 encounter journal, or the last outdoor sample at most 60 s before walking in; otherwise derived from the route by
 the same rule: `Route.Entrance` / `Route.entrance`). Points the client reported only with a continent ID are
 shown on the smallest known zone that contains them (`Route.ZoneFor` / `Route.view_for`).
+
+A route has hundreds of thousands of points, and the map page is refreshed every second, so nothing there may
+go through all points again for a new one (measured on 218,000 points: a rebuild cost as much as reading the whole
+route). `Core/Route.lua` reads the points once and continues the list (`Route.Points`); while it does, it keeps an
+index of what the page asks about the whole route (maps visited, stretches per map, times with points, entrances),
+and `Route.ViewSegments` keeps the shown map's lines and continues them. All of that covers the points that can
+no longer change (`Route.Stable`: all but the newest, which is read again because standing still extends it). The
+page draws the route up to there once (`page:Redraw`) and every new point only as the route's newest piece
+(`page:DrawNewest`, the canvas' second layer); the whole route is drawn again for a choice on the page, a new
+event, or when the newest piece has 240 points. The plain functions (`Route.Segments`, `Route.Timeline`,
+`Route.ZoneRuns`, `Route.Views`) give the same results for any list; `tests/addon/scenario.lua` compares both.
 
 Desktop: `domain/route.py` handles projection, segments and time lookup (pure, tested).
 `domain/maps.py` holds the Classic uiMapID table: art name and German/English names.

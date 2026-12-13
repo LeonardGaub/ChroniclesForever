@@ -85,7 +85,8 @@ end
 
 -- Played time of another character (alt or friend): the newest server-reported value, as recorded.
 function Session.LastPlayedTotal(char)
-  local records = char.streams and char.streams.sessions and char.streams.sessions.records or {}
+  local stream = char.streams and char.streams.sessions
+  local records = stream and FC.Storage.Unpack(stream).records or {}
   for i = #records, 1, -1 do
     if records[i].playedTotal then return records[i].playedTotal end
   end

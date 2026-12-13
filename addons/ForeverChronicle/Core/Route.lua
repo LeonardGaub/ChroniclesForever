@@ -9,7 +9,11 @@
 --     points lose the samples that lie on a nearly straight line and go to the "routeArchive" stream
 --
 -- Point: { time, endTime, mapID, x, y, taxi, jump, mounted, cause, instanceID }
+--   taxi, jump, mounted: true or not there at all (a route has hundreds of thousands of points; see Route.Parse)
 --   cause: "H" (hearthstone) or "P" (another teleport spell) on the first point after a teleport the player cast
+--
+-- A long route must not be walked through again for every new point: the points are read once and continued
+-- (Route.Points), and so is what the map page asks about all of them (the index below, Route.ViewSegments).
 
 local ADDON, FC = ...
 local Util = FC.Util
@@ -28,11 +32,18 @@ function Route.Parse(text)
   if type(text) ~= "string" then return false end
   local t, map, x, y, untilT, flags, inst = text:match("^(%d+),(%d*),([%d%.]*),([%d%.]*),(%d*),(%a*),(%d*)$")
   if not t then return false end
-  local p = { time = tonumber(t), mapID = tonumber(map), x = tonumber(x), y = tonumber(y),
-    taxi = flags:find("T", 1, true) ~= nil, jump = flags:find("J", 1, true) ~= nil,
-    mounted = flags:find("M", 1, true) ~= nil, cause = flags:match("[HP]"), instanceID = tonumber(inst) }
-  p.endTime = tonumber(untilT) or p.time
-  if (p.x == nil) ~= (p.y == nil) or (not p.mapID and not p.instanceID) then return false end
+  t, x, y = tonumber(t), tonumber(x), tonumber(y)
+  local mapID, instanceID = tonumber(map), tonumber(inst)
+  if (x == nil) ~= (y == nil) or (not mapID and not instanceID) then return false end
+  -- Five fields for a plain point; marks only where a point has them. That halves a point's memory.
+  local p = { time = t, endTime = tonumber(untilT) or t, mapID = mapID, x = x, y = y }
+  if instanceID then p.instanceID = instanceID end
+  if flags ~= "" then
+    if flags:find("T", 1, true) then p.taxi = true end
+    if flags:find("J", 1, true) then p.jump = true end
+    if flags:find("M", 1, true) then p.mounted = true end
+    p.cause = flags:match("[HP]")
+  end
   return p
 end
 
@@ -50,7 +61,90 @@ local function archivePoints(stream, out)
   end
 end
 
+-------------------------------------------------------------------------------
+-- Index: what the map page asks about the whole route (the maps visited, the stretches on one map, the times
+-- with points, the dungeons walked into), kept up while the points are read. It covers the points that can no
+-- longer change: all but the newest record's, which is read again every time (a stationary point is extended).
+-- Whoever reads the index adds those last points (Route.Stable tells how many came before them).
+-------------------------------------------------------------------------------
+
+Route.ENTRY_SECONDS = 60
+Route.TIMELINE_GAP = 300 -- a break longer than this (no points) is collapsed on the timeline
+
+-- True when the instance point p follows the outdoor point prev closely enough for prev to be the entrance.
+local function entered(prev, p)
+  return p.instanceID and prev and not prev.instanceID and prev.mapID and prev.x and not prev.taxi
+    and p.time - prev.endTime <= Route.ENTRY_SECONDS
+end
+
+local function newIndex()
+  return { count = 0, maxEnd = 0, zones = {}, zoneSeen = {}, runs = {}, intervals = {}, entrances = {} }
+end
+
+-- Takes the points up to index upTo into the index.
+--   zones:     map IDs in the order they were first visited
+--   runs:      { mapID, instanceID, first, last }: point indexes of a stretch on one map (or in one dungeon)
+--   intervals: { from, to, offset }: times with points, as Route.Timeline counts them over the whole route
+--   entrances: instanceID -> { mapID, x, y }, as Route.DerivedEntrances finds them
+local function indexPoints(index, points, upTo)
+  if upTo <= index.count then return end
+  local zones, seen, runs, intervals, entrances = index.zones, index.zoneSeen, index.runs, index.intervals,
+    index.entrances
+  local run, interval, maxEnd = runs[#runs], intervals[#intervals], index.maxEnd
+  local prev = points[index.count]
+  local gap = Route.TIMELINE_GAP
+  for i = index.count + 1, upTo do
+    local p = points[i]
+    local mapID, instanceID, endTime = p.mapID, p.instanceID, p.endTime
+    if mapID and not seen[mapID] then
+      seen[mapID] = true
+      zones[#zones + 1] = mapID
+    end
+    if run and run.mapID == mapID and run.instanceID == instanceID then
+      run.last = i
+    else
+      run = { mapID = mapID, instanceID = instanceID, first = i, last = i }
+      runs[#runs + 1] = run
+    end
+    if interval and p.time - interval.to <= gap then
+      if endTime > interval.to then interval.to = endTime end
+    else
+      interval = { from = p.time, to = endTime,
+        offset = interval and interval.offset + (interval.to - interval.from) or 0 }
+      intervals[#intervals + 1] = interval
+    end
+    if endTime > maxEnd then maxEnd = endTime end
+    if instanceID and entered(prev, p) then
+      entrances[instanceID] = { mapID = prev.mapID, x = prev.x, y = prev.y }
+    end
+    prev = p
+  end
+  index.count, index.maxEnd = upTo, maxEnd
+end
+
 local cache = { key = nil, version = nil }
+
+-- The index of a list of points, if it is the list Route.Points returns (other lists have none).
+local function indexOf(points)
+  return points == cache.out and cache.index or nil
+end
+
+-- How many points of a list, counted from its start, can no longer change: all of them, except for the list
+-- Route.Points returns, whose last point is read again with every call.
+function Route.Stable(points)
+  local index = indexOf(points)
+  return index and index.count or #points
+end
+
+-- The latest time any point of a list lasts to (normally its last point's).
+function Route.EndTime(points)
+  local index, latest, from = indexOf(points), 0, 1
+  if index then latest, from = index.maxEnd, index.count + 1 end
+  for i = from, #points do
+    if points[i].endTime > latest then latest = points[i].endTime end
+  end
+  return latest
+end
 
 -- All points of the viewed character (FC:ViewChar) in time order: the archive, then the positions stream.
 -- Only new records are parsed and appended; the newest record is always re-read because a stationary point
@@ -72,7 +166,7 @@ function Route.Points()
       or n < cache.parsed then
     -- New character, or records moved to the archive: start over.
     cache.key, cache.firstSeq, cache.archiveVersion = key, first, archiveVersion
-    cache.out, cache.parsed = {}, 0
+    cache.out, cache.parsed, cache.index = {}, 0, newIndex()
     archivePoints(archive, cache.out)
     cache.base = #cache.out
   end
@@ -87,6 +181,7 @@ function Route.Points()
   end
   cache.parsed = n
   cache.version = version
+  indexPoints(cache.index, out, cache.base)
   return out, version
 end
 
@@ -94,21 +189,47 @@ end
 -- Geometry
 -------------------------------------------------------------------------------
 
+-- How the points of a map lie on the view map: kind, then the numbers to place them with.
+--   1  the view map itself
+--   2  a zone on its continent (the view): x' = left + x * width
+--   3  a continent whose zone is the view: x' = (x - left) / width, shown only inside the zone
+--   0  not on the view map
+local function placement(mapID, view)
+  if mapID == view then return 1 end
+  local info = FC:MapInfo(mapID)
+  if info and info.continent == view and info.minX then
+    return 2, info.minX, info.maxX - info.minX, info.minY, info.maxY - info.minY
+  end
+  local zone = FC:MapInfo(view)
+  if zone and zone.continent == mapID and zone.minX and zone.maxX > zone.minX and zone.maxY > zone.minY then
+    return 3, zone.minX, zone.maxX - zone.minX, zone.minY, zone.maxY - zone.minY
+  end
+  return 0
+end
+
+local function place(kind, left, width, top, height, x, y)
+  if kind == 1 then return x, y end
+  if kind == 2 then return left + x * width, top + y * height end
+  if kind == 3 then
+    x, y = (x - left) / width, (y - top) / height
+    if x >= 0 and x <= 1 and y >= 0 and y <= 1 then return x, y end
+  end
+  return nil
+end
+
 -- Normalized position of a point on the view map, or nil if it is not on that map.
 -- Zone points can be shown on their continent, and continent points on a zone that contains them.
 function Route.Project(p, view)
   if not p.mapID or not p.x then return nil end
   if p.mapID == view then return p.x, p.y end
-  local info = FC:MapInfo(p.mapID)
-  if info and info.continent == view and info.minX then
-    return info.minX + p.x * (info.maxX - info.minX), info.minY + p.y * (info.maxY - info.minY)
-  end
-  local zone = FC:MapInfo(view)
-  if zone and zone.continent == p.mapID and zone.minX and zone.maxX > zone.minX and zone.maxY > zone.minY then
-    local x, y = (p.x - zone.minX) / (zone.maxX - zone.minX), (p.y - zone.minY) / (zone.maxY - zone.minY)
-    if x >= 0 and x <= 1 and y >= 0 and y <= 1 then return x, y end
-  end
-  return nil
+  local kind, left, width, top, height = placement(p.mapID, view)
+  return place(kind, left, width, top, height, p.x, p.y)
+end
+
+-- Map geometry was recorded or changed (Modules/Positions.lua): route lines kept for a map are built again.
+local mapsVersion = 0
+function Route.MapsChanged()
+  mapsVersion = mapsVersion + 1
 end
 
 -------------------------------------------------------------------------------
@@ -117,18 +238,20 @@ end
 -- Modules/Positions.lua) come first; otherwise the entrance is derived from the route.
 -------------------------------------------------------------------------------
 
-Route.ENTRY_SECONDS = 60
-
 -- instanceID -> { mapID, x, y }: the last outdoor point shortly before each entry into an instance.
 local derived = { version = nil, list = {} }
 function Route.DerivedEntrances(points, version)
   if version and derived.version == version then return derived.list end
-  local list, prev = {}, nil
-  for _, p in ipairs(points) do
-    if p.instanceID and prev and not prev.instanceID and prev.mapID and prev.x and not prev.taxi
-        and p.time - prev.endTime <= Route.ENTRY_SECONDS then
-      list[p.instanceID] = { mapID = prev.mapID, x = prev.x, y = prev.y }
-    end
+  local list, from = {}, 1
+  local index = indexOf(points)
+  if index then -- known for all but the last points
+    for id, entrance in pairs(index.entrances) do list[id] = entrance end
+    from = index.count + 1
+  end
+  local prev = points[from - 1]
+  for i = from, #points do
+    local p = points[i]
+    if entered(prev, p) then list[p.instanceID] = { mapID = prev.mapID, x = prev.x, y = prev.y } end
     prev = p
   end
   derived.version, derived.list = version, list
@@ -178,7 +301,14 @@ end
 -- Zone maps that have points, followed by the continents that contain them.
 function Route.Views(points)
   local zones, continents, seen = {}, {}, {}
-  for _, p in ipairs(points) do
+  local from = 1
+  local index = indexOf(points)
+  if index then -- known for all but the last points
+    for i, z in ipairs(index.zones) do zones[i], seen[z] = z, true end
+    from = index.count + 1
+  end
+  for i = from, #points do
+    local p = points[i]
     if p.mapID and not seen[p.mapID] then
       seen[p.mapID] = true
       zones[#zones + 1] = p.mapID
@@ -213,18 +343,23 @@ local function continentScale(mapID)
 end
 
 -- True when the step from prev to p (both on the same map) is a teleport.
-function Route.IsJump(prev, p)
+-- scales (optional): a table the caller keeps, so each map's size is looked up only once (mapID -> scale).
+function Route.IsJump(prev, p, scales)
   if p.jump then return true end
   if prev.taxi or p.taxi or not (prev.x and p.x) then return false end
-  local scale = continentScale(p.mapID)
+  local scale = scales and scales[p.mapID]
+  if not scale then
+    scale = continentScale(p.mapID)
+    if scales and p.mapID then scales[p.mapID] = scale end
+  end
   local d = math.sqrt((p.x - prev.x) ^ 2 + (p.y - prev.y) ^ 2) * scale
   return d >= Route.TELEPORT_DISTANCE and d / math.max(1, p.time - prev.endTime) > Route.TELEPORT_SPEED
 end
 
 -- True when a route line connects prev to p (same map, no time gap, same travel mode, no teleport).
-function Route.Connected(prev, p)
+function Route.Connected(prev, p, scales)
   return p.time - prev.endTime <= Route.GAP_SECONDS and prev.mapID == p.mapID and prev.taxi == p.taxi
-    and not Route.IsJump(prev, p)
+    and not Route.IsJump(prev, p, scales)
 end
 
 -------------------------------------------------------------------------------
@@ -296,49 +431,116 @@ end
 -- Segments
 -------------------------------------------------------------------------------
 
--- Segments on the view map within [startTime, endTime]: list of { taxi, points = { {x, y, time}, ... } }.
-function Route.Segments(points, view, startTime, endTime)
-  local segments, current, prev = {}, nil, nil
-  for _, p in ipairs(points) do
-    if (startTime and p.endTime < startTime) or (endTime and p.time > endTime) then
-      current, prev = nil, nil
+-- Index of the last point with time <= t (0 if none).
+local function lastAtOrBefore(points, t) return Util.BinarySearch(points, t, "time") end
+
+-- Segments are built point by point. The builder keeps the line that is still open and what it found out about
+-- each map (how its points lie on the view map, its size), so a list of segments can be continued where it
+-- ended instead of being built again.
+local function newBuilder(view)
+  return { view = view, segments = {}, places = {}, scales = {} }
+end
+
+-- { kind, left, width, top, height } for a map's points on the builder's view map (see placement).
+local function placeOf(builder, mapID)
+  local known = builder.places[mapID]
+  if not known then
+    known = { placement(mapID, builder.view) }
+    builder.places[mapID] = known
+  end
+  return known
+end
+
+local function addPoint(builder, p)
+  local x, y
+  if p.mapID and p.x then
+    local at = placeOf(builder, p.mapID)
+    x, y = place(at[1], at[2], at[3], at[4], at[5], p.x, p.y)
+  end
+  if not x then
+    builder.current, builder.prev = nil, p
+    return
+  end
+  local current, prev = builder.current, builder.prev
+  if not current or not prev or not Route.Connected(prev, p, builder.scales) then
+    current = { taxi = p.taxi, points = {}, first = p }
+    builder.segments[#builder.segments + 1] = current
+    builder.current = current
+  end
+  current.points[#current.points + 1] = { x, y, p.time }
+  builder.prev = p
+end
+
+-- Segments on the view map within [startTime, endTime]:
+-- list of { taxi, points = { {x, y, time}, ... }, first = the point the segment starts with }.
+-- last (optional): only the points up to this index. With a start time, the points long before it are skipped
+-- without being looked at (the list is in time order).
+function Route.Segments(points, view, startTime, endTime, last)
+  local builder = newBuilder(view)
+  local first = 1
+  last = last or #points
+  if startTime then first = math.max(1, lastAtOrBefore(points, startTime) - 1) end
+  for i = first, last do
+    local p = points[i]
+    if endTime and p.time > endTime then break end
+    if startTime and p.endTime < startTime then
+      builder.current, builder.prev = nil, nil
     else
-      local x, y = Route.Project(p, view)
-      if not x then
-        current, prev = nil, p
-      else
-        if not current or not prev or not Route.Connected(prev, p) then
-          current = { taxi = p.taxi, points = {} }
-          segments[#segments + 1] = current
-        end
-        current.points[#current.points + 1] = { x, y, p.time }
-        prev = p
-      end
+      addPoint(builder, p)
     end
   end
-  return segments
+  return builder.segments
+end
+
+-- The segments of all points that can no longer change (Route.Stable) on the view map, over the whole time.
+-- For the list Route.Points returns they are kept and only continued with the points that came since the last
+-- call, and stretches on other maps are passed over without looking at their points. The list returned is the
+-- kept one: it grows with the next call for the same map and is given up when another map is asked for.
+local viewLines = {}
+function Route.ViewSegments(points, view)
+  local index = indexOf(points)
+  if not index then return Route.Segments(points, view) end
+  local kept = viewLines
+  if kept.points ~= points or kept.view ~= view or kept.maps ~= mapsVersion then
+    kept.points, kept.view, kept.maps = points, view, mapsVersion
+    kept.builder, kept.run, kept.next = newBuilder(view), 1, 1
+  end
+  local builder, runs = kept.builder, index.runs
+  local r = kept.run
+  while runs[r] do
+    local run = runs[r]
+    local from, to = math.max(run.first, kept.next), run.last
+    if from <= to then
+      if not run.mapID or placeOf(builder, run.mapID)[1] == 0 then
+        builder.current, builder.prev = nil, points[to] -- not on this map: as if every point had been tried
+      else
+        for i = from, to do addPoint(builder, points[i]) end
+      end
+      kept.next = to + 1
+    end
+    if not runs[r + 1] then break end -- stay on the last stretch: it may grow
+    r = r + 1
+  end
+  kept.run = r
+  return builder.segments
 end
 
 -------------------------------------------------------------------------------
 -- Time lookup
 -------------------------------------------------------------------------------
 
--- Index of the last point with time <= t (0 if none).
-local function lastAtOrBefore(points, t) return Util.BinarySearch(points, t, "time") end
+-- How far the time t is from a point's time (0 while the point lasts).
+local function timeFrom(p, t)
+  return math.min(math.abs(t - p.time), math.abs(t - p.endTime))
+end
 
 function Route.PointAt(points, t)
   if #points == 0 then return nil end
   local i = lastAtOrBefore(points, t)
-  if i > 0 and points[i].time <= t and t <= points[i].endTime then return points[i] end
-  local best, bestDist
-  for _, j in ipairs({ i, i + 1 }) do
-    local p = points[j]
-    if p then
-      local d = math.min(math.abs(t - p.time), math.abs(t - p.endTime))
-      if not bestDist or d < bestDist then best, bestDist = p, d end
-    end
-  end
-  return best
+  local before, after = points[i], points[i + 1]
+  if before and before.time <= t and t <= before.endTime then return before end
+  if before and after then return timeFrom(after, t) < timeFrom(before, t) and after or before end
+  return before or after
 end
 
 -- Where a replay shows the player at time t: like PointAt, but between two points joined by a route line the
@@ -392,12 +594,33 @@ end
 -- slider over many sessions is not mostly empty. Value = seconds of active time since the start.
 -------------------------------------------------------------------------------
 
-Route.TIMELINE_GAP = 300 -- a break longer than this (no points) is collapsed
+-- The index covers a time range when the range holds every point whole: then nothing is cut off at its ends,
+-- and what the index counted over all points is what the range would give.
+local function coveredBy(index, points, startTime, endTime)
+  if not index or index.count == 0 or startTime > points[1].time or endTime < index.maxEnd then return false end
+  for i = index.count + 1, #points do
+    if points[i].endTime > endTime then return false end
+  end
+  return true
+end
 
 -- { intervals = { { from, to, offset }, ... }, total } for the points within [startTime, endTime].
 function Route.Timeline(points, startTime, endTime)
   local intervals, total, current = {}, 0, nil
-  for i = math.max(1, lastAtOrBefore(points, startTime)), #points do
+  local first = math.max(1, lastAtOrBefore(points, startTime))
+  local index = indexOf(points)
+  if coveredBy(index, points, startTime, endTime) then
+    -- The whole route: the intervals are known for all but the last points. Finished intervals are shared
+    -- (they never change); the open one is copied, because the index goes on extending its own.
+    local known = index.intervals
+    for i = 1, #known - 1 do intervals[i] = known[i] end
+    local open = known[#known]
+    current = { from = open.from, to = open.to, offset = open.offset }
+    intervals[#intervals + 1] = current
+    total = current.offset
+    first = index.count + 1
+  end
+  for i = first, #points do
     local p = points[i]
     if p and p.endTime >= startTime then
       if p.time > endTime then break end
@@ -438,31 +661,53 @@ end
 -- list of { from, to, mapID, instanceID }. A stretch lasts until the next one starts.
 function Route.ZoneRuns(points, startTime, endTime)
   local runs, current = {}, nil
-  for i = math.max(1, lastAtOrBefore(points, startTime)), #points do
+  -- A stretch from `from` to `to` on a map or in a dungeon: goes on with the last one, or starts a new one.
+  local function add(mapID, instanceID, from, to)
+    if current and current.mapID == mapID and current.instanceID == instanceID then
+      current.to = to
+    else
+      if current then current.to = math.max(current.to, from) end
+      current = { from = from, to = to, mapID = mapID, instanceID = instanceID }
+      runs[#runs + 1] = current
+    end
+  end
+  local first = math.max(1, lastAtOrBefore(points, startTime))
+  local index = indexOf(points)
+  if coveredBy(index, points, startTime, endTime) then
+    -- The whole route: the stretches are known for all but the last points.
+    for _, run in ipairs(index.runs) do
+      add(not run.instanceID and run.mapID or nil, run.instanceID, points[run.first].time, points[run.last].endTime)
+    end
+    first = index.count + 1
+  end
+  for i = first, #points do
     local p = points[i]
     if p.time > endTime then break end
     if p.endTime >= startTime then
-      local mapID = not p.instanceID and p.mapID or nil
-      if current and current.mapID == mapID and current.instanceID == p.instanceID then
-        current.to = math.min(p.endTime, endTime)
-      else
-        local from = math.max(p.time, startTime)
-        if current then current.to = math.max(current.to, from) end
-        current = { from = from, to = math.min(p.endTime, endTime), mapID = mapID, instanceID = p.instanceID }
-        runs[#runs + 1] = current
-      end
+      add(not p.instanceID and p.mapID or nil, p.instanceID, math.max(p.time, startTime),
+        math.min(p.endTime, endTime))
     end
   end
   return runs
 end
 
--- Sessions of the viewed character, newest first: list of { startedAt, endedAt }.
+-- Sessions of the viewed character, newest first: list of { startedAt, endedAt }. The list is kept until a
+-- session is added; only the newest one changes meanwhile (it is still running, or went on after a /reload).
+local sessions = {}
 function Route.Sessions()
-  local out = {}
-  local records = FC:ViewStream("sessions").records
-  for i = #records, 1, -1 do
-    local s = records[i]
-    out[#out + 1] = { startedAt = s.startedAt, endedAt = s.endedAt or time() }
+  local stream = FC:ViewStream("sessions")
+  local records = stream.records
+  local n = #records
+  local out = sessions.out
+  if sessions.records ~= records or sessions.count ~= n or sessions.seq ~= stream.nextSeq then
+    out = {}
+    for i = n, 1, -1 do
+      local s = records[i]
+      out[#out + 1] = { startedAt = s.startedAt, endedAt = s.endedAt or time() }
+    end
+    sessions.records, sessions.count, sessions.seq, sessions.out = records, n, stream.nextSeq, out
+  elseif n > 0 then
+    out[1].startedAt, out[1].endedAt = records[n].startedAt, records[n].endedAt or time()
   end
   return out
 end

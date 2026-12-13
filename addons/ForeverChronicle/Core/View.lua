@@ -104,14 +104,25 @@ end
 -------------------------------------------------------------------------------
 
 local function lookup(own, kind, key)
-  if own and own[key] ~= nil then return own[key] end
+  local value = own and own[key]
+  if value ~= nil then return value end
+  if FC.viewSources[1] == nil then return nil end
   for _, t in ipairs(sourceData(kind)) do
     if t[key] ~= nil then return t[key] end
   end
 end
 
+-- The saved tables have the map ID as text for their key. Drawing a route asks for the same few maps very
+-- often, so each ID is turned into its key once.
+local mapKeys = {}
+
 function FC:MapInfo(mapID)
-  return lookup(self.db.maps, "maps", tostring(mapID))
+  local key = mapKeys[mapID]
+  if not key then
+    key = tostring(mapID)
+    if mapID ~= nil then mapKeys[mapID] = key end
+  end
+  return lookup(self.db.maps, "maps", key)
 end
 
 -- All known maps (own first): calls fn(mapID, info) once per map.

@@ -76,6 +76,7 @@ function Positions:RecordMap(mapID)
     self:RecordMap(entry.continent)
   end
   FC.db.maps[key] = entry
+  FC.Route.MapsChanged() -- route lines kept for the map page were placed with the old geometry
   if entry.mapType ~= continentType then self:RecordEntrances(mapID, entry) end
   entry.entrancesChecked = true
 end
@@ -241,14 +242,15 @@ Positions:RegisterEvent("LOADING_SCREEN_ENABLED", function(self) self.afterLoadi
 
 -- Teleport spells: UNIT_SPELLCAST_START(unit, castGUID, spellID) notes a long cast, UNIT_SPELLCAST_SUCCEEDED of the
 -- same spell arms the flag for the next sample at a far place (an extra sample right after the cast finds it).
-Positions:RegisterEvent("UNIT_SPELLCAST_START", function(self, _, unit, _, spellID)
+-- Only the player's casts are asked for: the client sends these events for every unit nearby otherwise.
+Positions:RegisterUnitEvent("UNIT_SPELLCAST_START", "player", function(self, _, unit, _, spellID)
   if Util.Plain(unit) ~= "player" then return end
   local startMS, endMS = select(4, Util.SafeValues(UnitCastingInfo, "player"))
   spellID = Util.Plain(spellID)
   local long = type(startMS) == "number" and type(endMS) == "number" and (endMS - startMS) / 1000 >= LONG_CAST
   self.longCast = type(spellID) == "number" and (long or HEARTH_SPELLS[spellID]) and spellID or nil
 end)
-Positions:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED", function(self, _, unit, _, spellID)
+Positions:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player", function(self, _, unit, _, spellID)
   if Util.Plain(unit) ~= "player" then return end
   spellID = Util.Plain(spellID)
   if type(spellID) ~= "number" or spellID ~= self.longCast then return end

@@ -107,6 +107,14 @@ function CreateFrame(kind, name, parent, template)
     self.events[e] = true
     MOCK.eventFrames[self] = true
   end
+  -- Unit filter: the event is delivered only when its first argument is one of the units.
+  f.unitEvents = {}
+  f.RegisterUnitEvent = function(self, e, ...)
+    self:RegisterEvent(e)
+    self.unitEvents[e] = { ... }
+  end
+  local registerEvent = f.RegisterEvent
+  f.RegisterEvent = function(self, e) registerEvent(self, e); self.unitEvents[e] = nil end
   f.UnregisterEvent = function(self, e) self.events[e] = nil end
   f.IsEventRegistered = function(self, e) return self.events[e] == true end
   f.SetScript = function(self, k, fn) self.scripts[k] = fn end
@@ -139,14 +147,26 @@ function CreateFrame(kind, name, parent, template)
   end
   f.children = {}
   f.GetChildren = function(self) return unpack(self.children) end
+  f.GetNumChildren = function(self) return #self.children end
   if type(parent) == "table" and parent.children then table.insert(parent.children, f) end
   if name then _G[name] = f end
   return setmetatable(f, frameMT)
 end
 
+local function wantsUnit(f, event, unit)
+  local units = f.unitEvents[event]
+  if not units then return true end
+  for _, u in ipairs(units) do if u == unit then return true end end
+  return false
+end
+
+MOCK.delivered = 0 -- events that reached a frame's handler
 function MOCK.fire(event, ...)
   for f in pairs(MOCK.eventFrames) do
-    if f.events[event] and f.scripts.OnEvent then f.scripts.OnEvent(f, event, ...) end
+    if f.events[event] and f.scripts.OnEvent and wantsUnit(f, event, (...)) then
+      MOCK.delivered = MOCK.delivered + 1
+      f.scripts.OnEvent(f, event, ...)
+    end
     if f == ChatFrame1 and f.events[event] and event == "TIME_PLAYED_MSG" then
       table.insert(MOCK.chat, "PLAYED " .. tostring((...)))
     end

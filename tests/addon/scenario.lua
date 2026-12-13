@@ -279,7 +279,13 @@ elseif PHASE == 2 then
 
 elseif PHASE == 3 then
   print("phase 3: later login starts a new session")
-  startClient(true, false)
+  -- Streams are unpacked when they are read, not when the file loads: the played character's at login.
+  loadAddon()
+  local packed = ForeverChronicleDB.characters[ME].streams.events
+  check(packed.packed ~= nil and #packed.records == 0, "streams stay packed while the saved file loads")
+  MOCK.fire("PLAYER_LOGIN")
+  MOCK.fire("PLAYER_ENTERING_WORLD", true, false)
+  check(packed.packed == nil and #packed.records >= 5, "the played character's streams are unpacked at login")
   check(#sessions() == 2, "second session")
   check(sessions()[1].endReason == "logout", "first session stays closed")
   check(events()[6].type == "session_started" and events()[6].seq == 6, "session_started appended with next seq")
@@ -448,6 +454,19 @@ if PHASE == 5 then
   forbidden.IsVisible = function() error("Attempt to access forbidden object from code tainted by an AddOn") end
   shots:UpdateSnapshots()
   check(shots.snapshot ~= nil and not shots.snapshot[forbidden], "forbidden frames are skipped")
+  -- The interface's frames are looked at every second; their list is kept and read again when frames were added,
+  -- and now and then.
+  local reads, getChildren = 0, UIParent.GetChildren
+  UIParent.GetChildren = function(...) reads = reads + 1; return getChildren(...) end
+  MOCK.advance(5)
+  check(reads == 0 and shots.interfaceFrames.looks >= 5, "the interface's frames are not listed again for every look")
+  local late = CreateFrame("Frame", nil, UIParent)
+  MOCK.advance(1)
+  check(reads == 1 and shots.snapshot[late], "a new frame is found at the next look")
+  MOCK.advance(12)
+  check(reads == 2, "the list is read again now and then")
+  UIParent.GetChildren = getChildren
+  late:Hide()
   MOCK.advance(3)                                    -- past the snapshot interval (level-ups skip the cooldown)
   local before = #MOCK.screenshots
   MOCK.level = (MOCK.level or 22) + 1
@@ -934,6 +953,126 @@ if PHASE == 9 then
   page:Redraw()
   check(page.tickCount >= 1 and #page.runs >= 1, "timeline ticks and zone bands (" .. page.tickCount .. ", " .. #page.runs .. ")")
 
+  -- A long route is not gone through again for every new point. What is kept about the points (the index, the
+  -- lines of the shown map) must be what going through all of them gives: a copy of the list has nothing kept.
+  local function same(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+    for k, v in pairs(a) do if not same(v, b[k]) then return false end end
+    for k in pairs(b) do if a[k] == nil then return false end end
+    return true
+  end
+  local function copyOf(list, n)
+    local out = {}
+    for i = 1, n or #list do out[i] = list[i] end
+    return out
+  end
+  local function keptIsRight(when)
+    local live = Route.Points()
+    local plain, from, to = copyOf(live), live[1].time, Route.EndTime(live)
+    check(Route.Stable(live) == #live - 1 and Route.Stable(plain) == #plain, "all but the newest point are final, " .. when)
+    check(same(Route.Views(live), Route.Views(plain)), "maps visited, " .. when)
+    check(same(Route.Timeline(live, from, to), Route.Timeline(plain, from, to)), "timeline, " .. when)
+    check(same(Route.ZoneRuns(live, from, to), Route.ZoneRuns(plain, from, to)), "zone stretches, " .. when)
+    check(same(Route.DerivedEntrances(live), Route.DerivedEntrances(plain)), "entrances walked into, " .. when)
+    local stable = copyOf(live, Route.Stable(live))
+    for _, view in ipairs(Route.Views(live)) do
+      check(same(Route.ViewSegments(live, view), Route.Segments(stable, view)), "lines on map " .. view .. ", " .. when)
+    end
+    -- A time range inside the route is counted from its own points, as before.
+    local a, b = live[5].time, live[#live - 5].time
+    check(same(Route.Timeline(live, a, b), Route.Timeline(plain, a, b)) and same(Route.ZoneRuns(live, a, b), Route.ZoneRuns(plain, a, b))
+      and #Route.Segments(live, 1413, a, b) == #Route.Segments(plain, 1413, a, b), "a part of the route, " .. when)
+  end
+  keptIsRight("read at once")
+  local route = Route.Points()
+  local lines = Route.ViewSegments(route, 1454)
+  for i = 1, 6 do
+    MOCK.x, MOCK.y = 0.8 - i * 0.01, 0.8
+    MOCK.advance(2)
+    check(Route.Points() == route and Route.ViewSegments(route, 1454) == lines, "the route's lines are continued, not built again")
+  end
+  MOCK.instance, MOCK.zone = true, "Ragefire Chasm"   -- into the dungeon and out again
+  MOCK.advance(4)
+  MOCK.instance, MOCK.zone = nil, nil
+  MOCK.advance(4)
+  MOCK.travel(1411, "Durotar")
+  MOCK.x = 0.5
+  MOCK.advance(6)
+  keptIsRight("continued point by point")
+
+  -- On the page: new points draw only the route's newest piece; the route itself stays as it is.
+  for i = 1, 6 do -- a walk in Durotar, so the route has lines there
+    MOCK.x = 0.4 + i * 0.01
+    MOCK.advance(2)
+  end
+  page.viewMap, page.lastZone = nil, nil
+  page.sessionIndex, page.live, page.dirty = 0, true, true
+  page:Refresh()
+  local c = page.canvas
+  local function shownOf(layer)
+    local n = 0
+    for i = 1, #layer.lineTimes do if layer.lines[i]:IsShown() then n = n + 1 end end
+    return n
+  end
+  local drawnAt, routeLines = page.drawn, c.lineTimes
+  check(page.viewMap == 1411 and drawnAt == #page.points - 1, "the route is drawn up to its last final point")
+  for i = 1, 5 do
+    MOCK.x = 0.5 + i * 0.01
+    MOCK.advance(2)
+    page:Refresh()
+  end
+  local newest = c.newest
+  check(page.drawn == drawnAt and c.lineTimes == routeLines, "new points do not draw the route again")
+  check(#newest.lineTimes >= 5 and shownOf(newest) == #newest.lineTimes and shownOf(c) == #routeLines,
+    "they are drawn as its newest piece (" .. #newest.lineTimes .. " lines)")
+  local routeEnd, pieceStart = c.lines[#routeLines].to, newest.lines[1].from
+  check(math.abs(routeEnd[1] - pieceStart[1]) < 1e-6 and math.abs(routeEnd[2] - pieceStart[2]) < 1e-6,
+    "the newest piece starts where the route ends")
+  local pieceEnd = newest.lines[#newest.lineTimes].to
+  check(math.abs(pieceEnd[1] - c.marker.at[1]) < 1e-6 and math.abs(pieceEnd[2] - c.marker.at[2]) < 1e-6,
+    "and ends at the marker")
+  check(page.timeline.total >= Route.EndTime(page.points) - page.points[#page.points - 5].time,
+    "the timeline reaches the newest point")
+  local shownDots = 0
+  for _, layer in ipairs({ c, newest }) do
+    for i = 1, #layer.dotTimes do if layer.dots[i]:IsShown() then shownDots = shownDots + 1 end end
+  end
+  local allDots = 0
+  for _, seg in ipairs(Route.Segments(page.points, 1411)) do allDots = allDots + 2 end
+  check(shownDots == allDots, "end dots as if the route were drawn in one (" .. shownDots .. ")")
+  -- A replay paints both alike.
+  page.canvas:SetPaint(nil, newest.lineTimes[2])
+  check(shownOf(newest) == 2 and shownOf(c) == #routeLines, "painting covers the newest piece")
+  page.canvas:SetPaint(nil, routeLines[#routeLines] - 1)
+  check(shownOf(newest) == 0 and shownOf(c) < #routeLines, "and stops before it for an earlier moment")
+  page:UpdateMarker()
+  -- A new event (its pin) and a long newest piece draw the route as a whole again.
+  MOCK.fire("PLAYER_DEAD")
+  page:Refresh()
+  check(page.drawn > drawnAt and c.lineTimes ~= routeLines, "a new event draws the whole route again")
+  drawnAt = page.drawn
+  for i = 1, 250 do
+    MOCK.x = 0.3 + (i % 40) * 0.01
+    MOCK.advance(2)
+    page:Refresh()
+  end
+  check(page.drawn > drawnAt + 200 and #page.points - page.drawn <= 240, "a long newest piece is taken into the route")
+  local whole = 0
+  for _, seg in ipairs(Route.Segments(page.points, 1411)) do whole = whole + #seg.points end
+  local parts = -1 -- the route's last point is the newest piece's first
+  for _, layer in ipairs({ c, newest }) do
+    for _, seg in ipairs(layer.segments) do parts = parts + #seg.points end
+  end
+  check(parts == whole, "route and newest piece together hold every point once (" .. whole .. ")")
+
+  -- Spell casts: only the player's reach the addon (the client is asked for nothing else).
+  local delivered = MOCK.delivered
+  MOCK.fire("UNIT_SPELLCAST_START", "nameplate3", "cast-9", 133)
+  MOCK.fire("UNIT_SPELLCAST_SUCCEEDED", "target", "cast-9", 133)
+  check(MOCK.delivered == delivered, "other units' spell casts are not sent to the addon")
+  MOCK.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast-9", 133)
+  check(MOCK.delivered == delivered + 1, "the player's are")
+
   local errors = 0
   for _, l in ipairs(ForeverChronicleDB.diagnostics.log) do if l:find("%[error%]") then errors = errors + 1; print("    " .. l) end end
   check(errors == 0, "no errors logged")
@@ -1148,6 +1287,22 @@ if PHASE == 12 then
   check(gear and #gear.slots == 2 and gear.slots[1].slotName == "HeadSlot" and gear.slots[1].quality == 3,
     "my gear snapshot")
   for i = 1, #UI.pages do UI:SelectPage(i) end
+
+  -- A character nobody looked at is saved as it was loaded: its packed streams are not unpacked and packed again.
+  local Storage = FC.Storage
+  local stream = Storage.Pack({ nextSeq = 3, dropped = 0, records = { "1,a", "2,b" } })
+  local chunks = stream.packed.chunks
+  check(#chunks == 1 and #stream.records == 0, "a stream is packed for saving")
+  check(Storage.Pack(stream).packed.chunks == chunks, "a stream that is still packed stays untouched when saving")
+  stream.records[1] = "3,c"
+  Storage.Pack(stream)
+  check(#stream.packed.chunks == 1 and stream.packed.chunks[1] == "1,a\n2,b\n3,c" and #stream.records == 0,
+    "records added to a packed stream are packed with it")
+  check(#Storage.Unpack(stream).records == 3 and stream.packed == nil, "and unpack again")
+  -- Played time of a character whose streams are still packed (the overview of an alt).
+  local sleeper = { stats = {}, streams = { sessions = Storage.Pack({ nextSeq = 2, dropped = 0,
+    records = { { seq = 1, startedAt = 1, endedAt = 2, playedTotal = 4321 } } }) } }
+  check(FC:GetModule("Session").LastPlayedTotal(sleeper) == 4321, "played time read from a packed stream")
 
   local errors = 0
   for _, l in ipairs(ForeverChronicleDB.diagnostics.log) do if l:find("%[error%]") then errors = errors + 1; print("    " .. l) end end

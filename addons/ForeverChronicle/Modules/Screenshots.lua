@@ -240,12 +240,33 @@ local function visibleFrame(frame)
   return ok and visible == true
 end
 
--- Direct children of UIParent that are visible now (frame -> true).
-function Shots:VisibleFrames()
+-- UIParent's direct children that can be asked whether they show (not forbidden, not our own). An interface has
+-- a thousand of them and more, and "popups" looks at all of them every second (UpdateSnapshots), so the list is
+-- kept: it is read again when the number of children changed, every CHILDREN_REREAD looks in case one frame
+-- came while another went, and always with `fresh` (looking for an event's popup).
+local CHILDREN_REREAD = 10
+
+function Shots:InterfaceFrames(fresh)
+  local count = type(UIParent.GetNumChildren) == "function" and UIParent:GetNumChildren() or nil
+  local list = self.interfaceFrames
+  if fresh or not list or type(count) ~= "number" or count ~= list.count or list.looks >= CHILDREN_REREAD then
+    list = { count = count, looks = 0 }
+    for _, frame in ipairs({ UIParent:GetChildren() }) do
+      if usable(frame) and not ownFrame(frame) then list[#list + 1] = frame end
+    end
+    self.interfaceFrames = list
+  end
+  list.looks = list.looks + 1
+  return list
+end
+
+-- Direct children of UIParent that are visible now (frame -> true). fresh: read the list of children anew.
+function Shots:VisibleFrames(fresh)
   local visible = {}
-  local children = { UIParent:GetChildren() }
-  for _, frame in ipairs(children) do
-    if visibleFrame(frame) and not ownFrame(frame) then visible[frame] = true end
+  for _, frame in ipairs(self:InterfaceFrames(fresh)) do
+    -- A frame can turn forbidden later: asking it is an error then, and it is left out.
+    local ok, shown = pcall(frame.IsVisible, frame)
+    if ok and shown == true then visible[frame] = true end
   end
   return visible
 end
@@ -292,7 +313,7 @@ function Shots:FindPopups(baseline)
     end
   end
   if baseline then
-    for frame in pairs(self:VisibleFrames()) do
+    for frame in pairs(self:VisibleFrames(true)) do
       if not baseline[frame] and not seen[frame] and not playFrame(frame) then
         found[#found + 1], seen[frame] = frame, true
       end

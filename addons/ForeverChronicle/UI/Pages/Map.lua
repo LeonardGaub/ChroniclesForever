@@ -39,6 +39,9 @@ local TICK_COLORS = {
 }
 local TRACK_INSET = 8 -- the slider thumb's centre never reaches the track's ends
 local MAX_BANDS, MAX_TICKS = 600, 300
+-- New points are drawn as the route's newest piece (see page:DrawNewest); once it has this many, the whole
+-- route is drawn again and takes them in.
+local NEWEST_MAX = 240
 
 -------------------------------------------------------------------------------
 -- Small controls
@@ -391,8 +394,10 @@ function page:Legend(segments)
     if not seg.taxi and seg.points[1] then
       local t0, t1 = seg.points[1][3], seg.points[#seg.points][3]
       add(t0)
-      for _, change in ipairs(changes) do
-        if change[1] > t0 and change[1] <= t1 then add(change[1]) end
+      for i = lastAtOrBefore(changes, t0) + 1, #changes do -- the changes after t0, up to t1
+        local t = changes[i][1]
+        if t > t1 then break end
+        add(t)
       end
       add(t1)
     end
@@ -418,11 +423,18 @@ local function sessionLabel(s)
 end
 
 -- Called when the page is shown and once per second while it is visible.
+-- A long route is drawn as a whole only when it has to be: another route (another character, old points moved
+-- to the archive), a new event, another language, or a choice made on the page (self.dirty). Points added at
+-- its end only draw its newest piece (self.grown).
 function page:Refresh()
   local points, version = Route.Points()
-  if version ~= self.version or self.lang ~= FC:GetLanguage() then
-    self.version, self.lang, self.points, self.dirty = version, FC:GetLanguage(), points, true
+  local events = FC:ViewStream("events").nextSeq
+  if points ~= self.points or events ~= self.eventsSeq or self.lang ~= FC:GetLanguage() then
+    self.points, self.eventsSeq, self.lang, self.dirty = points, events, FC:GetLanguage(), true
+  elseif version ~= self.version then
+    self.grown = true
   end
+  self.version = version
   self.sessions = Route.Sessions()
   if self.sessionIndex > #self.sessions then self.sessionIndex = 0 end
   self.sessionSel.label:SetText(self.sessionIndex == 0 and L.MAP_ALL_SESSIONS or sessionLabel(self.sessions[self.sessionIndex]))
@@ -441,15 +453,15 @@ function page:Refresh()
 
   self:UpdateRange()
   if self.live then self.current = self.range[2] end
-  if self.dirty then self:Redraw() end
+  if self.dirty then self:Redraw() elseif self.grown then self:DrawNewest() end
   if (self.slider:GetWidth() or 0) ~= self.timelineWidth then self:DrawTimeline() end
   self:UpdateMarker()
 end
 
 function page:UpdateRange()
   if self.sessionIndex == 0 then
-    local last = self.points[#self.points]
-    self.range = { self.points[1].time, math.max(last.endTime, self.points[1].time + 1) }
+    local first = self.points[1].time
+    self.range = { first, math.max(Route.EndTime(self.points), first + 1) }
   else
     local s = self.sessions[self.sessionIndex]
     self.range = { s.startedAt, math.max(s.endedAt, s.startedAt + 1) }
@@ -457,8 +469,44 @@ function page:UpdateRange()
   if not self.current then self.current = self.range[1] end
 end
 
+-- The route's newest piece on the shown map: the points recorded since the whole route was drawn, from its last
+-- point on. Returns its segments and whether the first of them starts at that last point.
+function page:NewestSegments()
+  if not self.routeToggle.on then return {}, false end
+  local points, drawn = self.points, self.drawn
+  local list = {}
+  for i = math.max(1, drawn), #points do list[#list + 1] = points[i] end
+  local segments = Route.Segments(list, self.viewMap, self.range[1], self.range[2])
+  return segments, drawn >= 1 and segments[1] ~= nil and segments[1].first == points[drawn]
+end
+
+-- The timeline (slider) for the shown time range.
+function page:UpdateTimeline()
+  self.timeline = Route.Timeline(self.points, self.range[1], self.range[2])
+  self.timelineEnd = self.range[2]
+  self.updatingSlider = true
+  self.slider:SetMinMaxValues(0, self.timeline.total)
+  self.updatingSlider = false
+end
+
+-- Points were added at the route's end (or its newest point lasts longer): only the newest piece is drawn again.
+-- The whole route follows once that piece has grown long. The slider's bands and marks are drawn again when the
+-- time added since has moved them by a pixel.
+function page:DrawNewest()
+  self.grown = false
+  if not self.drawn or #self.points - self.drawn > NEWEST_MAX then return self:Redraw() end
+  self.canvas:DrawNewest(self:NewestSegments())
+  local inner = (self.timelineWidth or 0) - 2 * TRACK_INSET
+  local moved = inner > 0 and self.timeline and (self.range[2] - self.timelineDrawn) * inner >= self.timeline.total
+  -- For the whole route the timeline is known without counting (Route.Timeline); a session's is counted again
+  -- only with its bands.
+  if self.sessionIndex == 0 or moved then self:UpdateTimeline() end
+  if moved then self:DrawTimeline() end
+end
+
 function page:Redraw()
-  self.dirty = false
+  self.dirty, self.grown = false, false
+  self.zonePoint, self.shownSecond = nil, nil
   self.levels = levelChanges()
   self.sessionStarts = {}
   for i = #self.sessions, 1, -1 do self.sessionStarts[#self.sessionStarts + 1] = { self.sessions[i].startedAt } end
@@ -476,8 +524,15 @@ function page:Redraw()
   self.mapSel.label:SetText((info and info.name) or tostring(self.viewMap))
   self.artNotice = not hasArt and L.MAP_NO_ART or nil
 
-  local segments = self.routeToggle.on and Route.Segments(self.points, self.viewMap, self.range[1], self.range[2]) or {}
-  self.canvas:DrawRoute(segments, self:RouteColor())
+  -- The route up to the last point that can no longer change; what comes after it is the newest piece.
+  self.drawn = Route.Stable(self.points)
+  local segments = {}
+  if self.routeToggle.on and self.sessionIndex == 0 then
+    segments = Route.ViewSegments(self.points, self.viewMap) -- all sessions: kept and continued, not built again
+  elseif self.routeToggle.on then
+    segments = Route.Segments(self.points, self.viewMap, self.range[1], self.range[2], self.drawn)
+  end
+  self.canvas:DrawRoute(segments, self:RouteColor(), self:NewestSegments())
   self.canvas:SetLegend(self:Legend(segments))
 
   local pins = {}
@@ -498,10 +553,7 @@ function page:Redraw()
   end
   self.canvas:SetPins(pins)
 
-  self.timeline = Route.Timeline(self.points, self.range[1], self.range[2])
-  self.updatingSlider = true
-  self.slider:SetMinMaxValues(0, self.timeline.total)
-  self.updatingSlider = false
+  self:UpdateTimeline()
   self:DrawTimeline()
 end
 
@@ -516,7 +568,7 @@ end
 
 function page:DrawTimeline()
   local width = self.slider:GetWidth() or 0
-  self.timelineWidth = width
+  self.timelineWidth, self.timelineDrawn = width, self.range and self.range[2] or 0
   local inner = width - 2 * TRACK_INSET
   local tl = self.timeline
   local bandCount, sepCount, tickCount = 0, 0, 0
@@ -663,7 +715,11 @@ function page:UpdateMarker()
     self.slider:SetValue(Route.TimeToValue(self.timeline, self.current))
     self.updatingSlider = false
   end
-  self.time:SetText(date(L.DATETIME_SECONDS, self.current))
+  local second = math.floor(self.current)
+  if second ~= self.shownSecond then -- during a replay this runs every frame: the text only when it changes
+    self.shownSecond = second
+    self.time:SetText(date(L.DATETIME_SECONDS, self.current))
+  end
   local trail = settings().trail
   self.canvas:SetPaint(trail and self.current - TRAIL_SECONDS or nil, self.current, trail)
 
@@ -683,7 +739,9 @@ function page:UpdateMarker()
     if glide and glide.x and glide.mapID == shown.mapID then shown = glide end
   end
   -- Follow the player's zone. A map picked by hand stays until the player changes zones.
-  local zone = Route.ZoneFor(p)
+  -- (The zone is looked up once per point: a replay stays on the same point for many frames.)
+  if p ~= self.zonePoint then self.zonePoint, self.zoneOfPoint = p, Route.ZoneFor(p) end
+  local zone = self.zoneOfPoint
   local movedZone = zone ~= self.lastZone
   self.lastZone = zone
   local x, y = Route.Project(shown, self.viewMap)
@@ -785,6 +843,7 @@ end
 function page:OnViewChanged()
   self.live, self.playing = true, false
   self.sessionIndex, self.current, self.viewMap, self.lastZone, self.version = 0, nil, nil, nil, nil
+  self.dirty = true
   self:SyncPlay()
 end
 

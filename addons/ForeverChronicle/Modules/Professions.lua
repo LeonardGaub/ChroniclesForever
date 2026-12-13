@@ -83,6 +83,7 @@ function Professions.RemoveOldData(db)
       end
     end
     local events = type(char.streams) == "table" and char.streams.events
+    FC.Storage.Unpack(events) -- other characters' streams stay packed until something reads them
     local records = type(events) == "table" and events.records
     if type(records) == "table" then
       local n = 0

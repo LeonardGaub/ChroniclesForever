@@ -12,6 +12,15 @@ then turn "Unreleased" into the uploaded version and date.
   on a flight path). The newer place is kept, with the teleport or hearthstone mark of the first.
 - More history per character: the route keeps 400,000 points before the oldest are thinned into the archive
   (was 200,000, roughly 220 hours of movement instead of 110).
+- The map tab no longer slows the game down on a long journey. With the window open on the map, every newly
+  recorded point used to draw the whole route again, which stuttered more and more as the route grew (every
+  second or two, also while standing still). Now only the route's newest piece is drawn. Replaying, switching
+  to another map and showing a single session are faster too, and the route needs about half the memory.
+- Less work in the background while you play: other players' and creatures' spell casts no longer reach the
+  addon at all, and with "hide the interface, keep popups" for screenshots the once-a-second look at the
+  interface is much lighter.
+- Characters you are not playing are no longer unpacked at every login; they are read when you pick them in
+  the window.
 
 ### Desktop app (friends' package only, not part of the CurseForge upload)
 

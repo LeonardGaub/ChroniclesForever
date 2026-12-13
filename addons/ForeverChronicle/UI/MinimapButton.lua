@@ -48,17 +48,18 @@ function Button:Create()
       UI:Toggle()
     end
   end)
-  b:SetScript("OnDragStart", function(self) self.dragging = true end)
-  b:SetScript("OnDragStop", function(self) self.dragging = nil end)
-  b:SetScript("OnUpdate", function(self)
-    if not self.dragging then return end
+  -- The button follows the cursor only while it is dragged: no script runs every frame the rest of the time.
+  local function follow(self)
     local mx, my = Minimap:GetCenter()
     local cx, cy = GetCursorPosition()
     local scale = Minimap:GetEffectiveScale()
     local angle = math.deg(atan2(cy / scale - my, cx / scale - mx)) % 360
     Button:GetSettings().angle = angle
     place(self, angle)
-  end)
+  end
+  b:SetScript("OnDragStart", function(self) self:SetScript("OnUpdate", follow) end)
+  b:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
+  b:SetScript("OnHide", function(self) self:SetScript("OnUpdate", nil) end)
   b:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
     GameTooltip:SetText("Journey Forever", 1, 0.82, 0)

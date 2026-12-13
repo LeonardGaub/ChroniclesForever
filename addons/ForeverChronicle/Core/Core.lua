@@ -45,6 +45,13 @@ function Module:RegisterEvent(event, handler)
   return FC:RegisterEventHandler(event, self, handler or event)
 end
 
+-- Register a game event for one unit only (e.g. "player"). The client then leaves out the same event of every
+-- other unit, instead of calling the addon for each of them (spell casts: every unit nearby, all the time).
+-- If another handler wants the event for all units, both get all of them: a handler still checks its unit.
+function Module:RegisterUnitEvent(event, unit, handler)
+  return FC:RegisterEventHandler(event, self, handler or event, unit)
+end
+
 -- Register an internal message (sent with FC:SendMessage).
 function Module:RegisterMessage(message, handler)
   FC.messages[message] = FC.messages[message] or {}
@@ -97,9 +104,11 @@ end
 
 local eventFrame = CreateFrame("Frame")
 local eventHandlers = {}   -- event -> list of { module, handler }
+local eventUnits = {}      -- event -> the one unit it is registered for (nil: all units)
 FC.eventStatus = {}        -- event -> "registered" | "invalid"
 
-function FC:RegisterEventHandler(event, module, handler)
+-- unit (optional): the event is wanted for this unit only (Module:RegisterUnitEvent).
+function FC:RegisterEventHandler(event, module, handler, unit)
   if not eventHandlers[event] then
     if C_EventUtils and C_EventUtils.IsEventValid then
       local ok, valid = pcall(C_EventUtils.IsEventValid, event)
@@ -109,13 +118,25 @@ function FC:RegisterEventHandler(event, module, handler)
         return false
       end
     end
-    local ok = pcall(eventFrame.RegisterEvent, eventFrame, event)
+    local ok = false
+    if unit and type(eventFrame.RegisterUnitEvent) == "function" then
+      ok = pcall(eventFrame.RegisterUnitEvent, eventFrame, event, unit)
+      if ok then -- did it take? (a client without the filter: the event is registered for all units below)
+        local asked, registered = pcall(eventFrame.IsEventRegistered, eventFrame, event)
+        ok = asked and registered == true
+      end
+      if ok then eventUnits[event] = unit end
+    end
+    if not ok then ok = pcall(eventFrame.RegisterEvent, eventFrame, event) end
     if not ok then
       self.eventStatus[event] = "invalid"
       return false
     end
     self.eventStatus[event] = "registered"
     eventHandlers[event] = {}
+  elseif eventUnits[event] and eventUnits[event] ~= unit then
+    -- Wanted for another unit too (or for all): from now on the event comes for every unit.
+    if pcall(eventFrame.RegisterEvent, eventFrame, event) then eventUnits[event] = nil end
   end
   table.insert(eventHandlers[event], { module = module, handler = handler })
   return true

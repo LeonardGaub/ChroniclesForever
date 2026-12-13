@@ -65,12 +65,16 @@ function Canvas.New(parent, width, height)
   lineLayer:SetAllPoints()
   lineLayer:SetFrameLevel(content:GetFrameLevel() + 2)
   self.lineLayer = lineLayer
-  self.lines = UI:Pool(function() return lineLayer:CreateLine(nil, "ARTWORK") end)
-  self.dots = UI:Pool(function()
+  local function newLine() return lineLayer:CreateLine(nil, "ARTWORK") end
+  local function newDot()
     local dot = lineLayer:CreateTexture(nil, "ARTWORK", nil, 1)
     dot:SetTexture("Interface\\Common\\Indicator-Gray")
     return dot
-  end)
+  end
+  self.lines, self.dots = UI:Pool(newLine), UI:Pool(newDot)
+  -- The route's newest piece has lines and dots of its own (see "Route" below).
+  self.newest = { segments = {}, continues = false, lines = UI:Pool(newLine), dots = UI:Pool(newDot) }
+  self.openEnd = false
   self.pinLayer = CreateFrame("Frame", nil, content)
   self.pinLayer:SetAllPoints()
   self.pinLayer:SetFrameLevel(content:GetFrameLevel() + 4)
@@ -125,8 +129,10 @@ function Canvas:SetView(zoom, offX, offY)
   self.content:ClearAllPoints()
   self.content:SetPoint("TOPLEFT", self.frame, "TOPLEFT", self.offX / zoom, -self.offY / zoom)
   -- Keep lines, dots, icons and the marker at their on-screen size.
-  for _, line in ipairs(self.lines) do line:SetThickness(LINE_THICKNESS / zoom) end
-  for _, dot in ipairs(self.dots) do dot:SetSize(DOT_SIZE / zoom, DOT_SIZE / zoom) end
+  for _, layer in ipairs({ self, self.newest }) do
+    for _, line in ipairs(layer.lines) do line:SetThickness(LINE_THICKNESS / zoom) end
+    for _, dot in ipairs(layer.dots) do dot:SetSize(DOT_SIZE / zoom, DOT_SIZE / zoom) end
+  end
   self.marker:SetSize(MARKER_SIZE / zoom, MARKER_SIZE / zoom)
   for _, pin in ipairs(self.pins) do self:PlacePin(pin) end
   -- Draw the route again (soon) when the detail no longer fits or the view left the drawn area.
@@ -252,18 +258,6 @@ function Canvas:ToPixels(x, y)
   return x * self.width, y * self.height
 end
 
-local function lineRegion(self, i)
-  local line = self.lines:Get(i)
-  line:SetThickness(LINE_THICKNESS / self.zoom)
-  return line
-end
-
-local function dotRegion(self, i)
-  local dot = self.dots:Get(i)
-  dot:SetSize(DOT_SIZE / self.zoom, DOT_SIZE / self.zoom)
-  return dot
-end
-
 -- How many straight pieces draw the curve from a to b (content pixels): one per SMOOTH_STEP pixels on screen,
 -- 1 (a straight line) for a line too short to show a bend.
 local function curvePieces(self, a, b)
@@ -318,11 +312,76 @@ local function walk(self, segments, rect, minDist, emit, smooth)
   return n
 end
 
+-- The route is drawn in two layers. The route itself (the canvas' own lines and dots: up to MAX_LINES lines) is
+-- drawn again only when the view or the route as a whole changes. Its newest piece (self.newest: the few points
+-- recorded since) has lines and dots of its own and is drawn again with every new point, so a long route costs
+-- nothing while it grows. A layer: { segments, lines, dots, lineTimes, lineColors, dotTimes, lineWindow,
+-- dotWindow }. Both are painted alike (Canvas:SetPaint).
+
+-- The newest piece. continues: its first segment starts at the route's last point, which then gets no second
+-- dot; if that segment goes on from there, the route's last line is no end any more (no dot at all).
+local function setNewest(self, segments, continues)
+  local layer = self.newest
+  layer.segments, layer.continues = segments or {}, continues and true or false
+  local first = layer.segments[1]
+  self.openEnd = layer.continues and first ~= nil and first.points[2] ~= nil
+end
+
 -- segments: from FC.Route.Segments. color(seg, time) -> r, g, b, a gives each line its colour (default: gold
 -- on foot, blue on a flight path). Ends of every segment get a small grey dot (recorded data starts or stops).
-function Canvas:DrawRoute(segments, color)
+-- newest, continues (optional): the route's newest piece, see above.
+function Canvas:DrawRoute(segments, color, newest, continues)
   self.segments, self.colorFn = segments, color
+  setNewest(self, newest, continues)
   self:RenderRoute()
+end
+
+-- Draws a layer's lines and end dots for rect at the given detail, all of them hidden: painting shows them.
+-- skipFirstDot: no dot where the first segment starts; skipLastDot: none where the last one ends.
+local function drawLayer(self, layer, rect, minDist, smooth, skipFirstDot, skipLastDot)
+  local segments = layer.segments or {}
+  local content, zoom = self.content, self.zoom
+  local times, colors = {}, {}
+  local colorFn = self.colorFn
+  local lines = layer.lines
+  local lineCount = walk(self, segments, rect, minDist, function(n, seg, ax, ay, bx, by, t)
+    if n > MAX_LINES then return end
+    local line = lines:Get(n)
+    line:SetThickness(LINE_THICKNESS / zoom)
+    local c
+    if colorFn then c = { colorFn(seg, t) } end
+    if not c or not c[1] then c = seg.taxi and TAXI_COLOR or ROUTE_COLOR end
+    line:SetStartPoint("TOPLEFT", content, ax, -ay)
+    line:SetEndPoint("TOPLEFT", content, bx, -by)
+    line:Hide()
+    times[n], colors[n] = t, c
+  end, smooth)
+  lines:HideFrom(math.min(lineCount, MAX_LINES) + 1)
+
+  local dots, dotTimes, dotCount = layer.dots, {}, 0
+  local function addDot(pt)
+    local px, py = self:ToPixels(pt[1], pt[2])
+    if px >= rect.x0 and px <= rect.x1 and py >= rect.y0 and py <= rect.y1 then
+      dotCount = dotCount + 1
+      local dot = dots:Get(dotCount)
+      dot:SetSize(DOT_SIZE / zoom, DOT_SIZE / zoom)
+      dot:ClearAllPoints()
+      dot:SetPoint("CENTER", content, "TOPLEFT", px, -py)
+      dot:Hide()
+      dotTimes[dotCount] = pt[3]
+    end
+  end
+  local count = #segments
+  for i, seg in ipairs(segments) do
+    local n = #seg.points
+    local joined = i == 1 and skipFirstDot -- it starts at a point that has its dot already, or needs none
+    if not joined then addDot(seg.points[1]) end
+    if not (joined and n == 1) and not (i == count and skipLastDot) then addDot(seg.points[n]) end
+  end
+  dots:HideFrom(dotCount + 1)
+
+  layer.lineTimes, layer.lineColors, layer.dotTimes = times, colors, dotTimes
+  layer.lineWindow, layer.dotWindow = { 1, 0 }, { 1, 0 }
 end
 
 function Canvas:RenderRoute()
@@ -346,40 +405,8 @@ function Canvas:RenderRoute()
   local smooth = fullDetail and self.zoom >= SMOOTH_ZOOM and walk(self, segments, rect, minDist, nil, true) <= MAX_LINES
   self.smooth = smooth
 
-  local times, colors = {}, {}
-  local colorFn = self.colorFn
-  local lineCount = walk(self, segments, rect, minDist, function(n, seg, ax, ay, bx, by, t)
-    if n > MAX_LINES then return end
-    local line = lineRegion(self, n)
-    local c
-    if colorFn then c = { colorFn(seg, t) } end
-    if not c or not c[1] then c = seg.taxi and TAXI_COLOR or ROUTE_COLOR end
-    line:SetStartPoint("TOPLEFT", self.content, ax, -ay)
-    line:SetEndPoint("TOPLEFT", self.content, bx, -by)
-    line:Hide()
-    times[n], colors[n] = t, c
-  end, smooth)
-  lineCount = math.min(lineCount, MAX_LINES)
-  self.lines:HideFrom(lineCount + 1)
-
-  local dotTimes, dotCount = {}, 0
-  for _, seg in ipairs(segments) do
-    for _, pt in ipairs({ seg.points[1], seg.points[#seg.points] }) do
-      local px, py = self:ToPixels(pt[1], pt[2])
-      if px >= rect.x0 and px <= rect.x1 and py >= rect.y0 and py <= rect.y1 then
-        dotCount = dotCount + 1
-        local dot = dotRegion(self, dotCount)
-        dot:ClearAllPoints()
-        dot:SetPoint("CENTER", self.content, "TOPLEFT", px, -py)
-        dot:Hide()
-        dotTimes[dotCount] = pt[3]
-      end
-    end
-  end
-  self.dots:HideFrom(dotCount + 1)
-
-  self.lineTimes, self.lineColors, self.dotTimes = times, colors, dotTimes
-  self.lineWindow, self.dotWindow = { 1, 0 }, { 1, 0 }
+  drawLayer(self, self, rect, minDist, smooth, false, self.openEnd)
+  drawLayer(self, self.newest, rect, MIN_LINE_PIXELS / self.zoom, smooth, self.newest.continues, false)
   self:ApplyPaint(true)
   self:PlaceMarker() -- onto the curve, or back onto the straight line
 end
@@ -398,48 +425,64 @@ function Canvas:SetPaint(from, to, fade)
   self:PaintPins()
 end
 
-function Canvas:LineAlpha(i)
-  local c = self.lineColors[i]
-  if not self.paintFade then return c[4] or 1 end
-  local share = (self.lineTimes[i] - self.paintFrom) / (self.paintTo - self.paintFrom)
-  return (c[4] or 1) * (FADE_MIN + (1 - FADE_MIN) * math.max(0, math.min(1, share)))
+local function colorLine(self, layer, i)
+  local c = layer.lineColors[i]
+  local alpha = c[4] or 1
+  if self.paintFade then
+    local share = (layer.lineTimes[i] - self.paintFrom) / (self.paintTo - self.paintFrom)
+    alpha = alpha * (FADE_MIN + (1 - FADE_MIN) * math.max(0, math.min(1, share)))
+  end
+  layer.lines[i]:SetColorTexture(c[1], c[2], c[3], alpha)
 end
 
-local function colorLine(self, i)
-  local c = self.lineColors[i]
-  self.lines[i]:SetColorTexture(c[1], c[2], c[3], self:LineAlpha(i))
-end
-
--- Moves a shown window [lo, hi] of regions, showing and hiding only what changed. Returns the new window.
-local function moveWindow(regions, old, lo, hi, onShow)
-  local plo, phi = old[1], old[2]
+-- Moves the shown window [lo, hi] of a layer's lines (or its dots), showing and hiding only what changed.
+local function moveWindow(self, layer, regions, window, lo, hi, isLines)
+  local plo, phi = window[1], window[2]
   for i = plo, math.min(phi, lo - 1) do regions[i]:Hide() end
   for i = math.max(plo, hi + 1), phi do regions[i]:Hide() end
-  for i = lo, math.min(hi, plo - 1) do regions[i]:Show(); if onShow then onShow(i) end end
-  for i = math.max(lo, phi + 1), hi do regions[i]:Show(); if onShow then onShow(i) end end
-  return { lo, hi }
+  for i = lo, math.min(hi, plo - 1) do regions[i]:Show(); if isLines then colorLine(self, layer, i) end end
+  for i = math.max(lo, phi + 1), hi do regions[i]:Show(); if isLines then colorLine(self, layer, i) end end
+  window[1], window[2] = lo, hi
 end
 
-function Canvas:ApplyPaint(recolor)
-  local times = self.lineTimes
+-- Shows a layer's lines and dots of the painted time. recolor: every shown line gets its colour again.
+local function paintLayer(self, layer, recolor)
+  local times, dots = layer.lineTimes, layer.dotTimes
   if not times then return end
   local from, to = self.paintFrom, self.paintTo
   local lo = from and firstAfter(times, from) or 1
   local hi = to and firstAfter(times, to) - 1 or #times
-  self.lineWindow = moveWindow(self.lines, self.lineWindow, lo, hi, function(i) colorLine(self, i) end)
+  moveWindow(self, layer, layer.lines, layer.lineWindow, lo, hi, true)
+  if recolor then
+    for i = lo, hi do colorLine(self, layer, i) end
+  end
+  local dlo = from and firstAfter(dots, from) or 1
+  local dhi = to and firstAfter(dots, to) - 1 or #dots
+  moveWindow(self, layer, layer.dots, layer.dotWindow, dlo, dhi)
+end
+
+function Canvas:ApplyPaint(recolor)
+  if not self.lineTimes then return end
+  local from, to = self.paintFrom, self.paintTo
   -- A fading trail changes its colours as time goes on: refresh them now and then, not every frame.
   local refresh = recolor or self.fadedState ~= (self.paintFade or false)
   if self.paintFade and not refresh then
     refresh = math.abs(to - (self.fadedAt or 0)) >= (to - from) / 40
   end
-  if refresh then
-    for i = lo, hi do colorLine(self, i) end
-    self.fadedState, self.fadedAt = self.paintFade or false, to
-  end
-  local dots = self.dotTimes
-  local dlo = from and firstAfter(dots, from) or 1
-  local dhi = to and firstAfter(dots, to) - 1 or #dots
-  self.dotWindow = moveWindow(self.dots, self.dotWindow, dlo, dhi)
+  paintLayer(self, self, refresh)
+  paintLayer(self, self.newest, refresh)
+  if refresh then self.fadedState, self.fadedAt = self.paintFade or false, to end
+end
+
+-- The route grew at its end: only its newest piece is drawn again (see DrawRoute). The route itself follows
+-- when its last line starts or stops being an end.
+function Canvas:DrawNewest(segments, continues)
+  local open = self.openEnd
+  setNewest(self, segments, continues)
+  if self.openEnd ~= open or not self.rendered then return self:RenderRoute() end
+  local layer = self.newest
+  drawLayer(self, layer, self.rendered, MIN_LINE_PIXELS / self.zoom, self.smooth, layer.continues, false)
+  paintLayer(self, layer, true)
 end
 
 -------------------------------------------------------------------------------

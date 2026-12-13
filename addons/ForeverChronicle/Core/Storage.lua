@@ -19,7 +19,8 @@
 -- records that were dropped by the retention cap before they could be imported.
 --
 -- In the saved file (schema 2) streams are packed: records = {} and packed = { format, kind, chunks }, many
--- records per string (see "Packing" below). In memory they are always unpacked.
+-- records per string (see "Packing" below). In memory a stream is unpacked before it is read or written:
+-- always go through Storage:GetStream, FC:ViewStream or Storage.Unpack, never straight to stream.records.
 
 local ADDON, FC = ...
 local Util = FC.Util
@@ -175,6 +176,10 @@ end
 -- Packs a stream in place for saving. Records stay in the same order (implicit seq of compact streams).
 function Storage.Pack(stream)
   if type(stream) ~= "table" then return stream end
+  -- Still packed and nothing added (a character nobody looked at this session): it is saved as it was loaded.
+  if type(stream.packed) == "table" and (type(stream.records) ~= "table" or next(stream.records) == nil) then
+    return stream
+  end
   Storage.Unpack(stream)
   local records = stream.records
   if type(records) ~= "table" or #records == 0 then return stream end
@@ -257,7 +262,9 @@ function Storage:Initialize()
   db.dungeonProbe = nil -- research data of the removed dungeon probe (until 0.15.0)
   db.addonVersion = FC.VERSION
   FC.db = db
-  for _, char in pairs(db.characters) do Storage.UnpackCharacter(char) end
+  -- Streams stay packed until they are read: the played character's at login (OpenCharacter), another
+  -- character's when the window shows it (FC:ViewStream). Nothing of a character that is not looked at is
+  -- unpacked, and it is saved again as it was (Storage.Pack).
 end
 
 -------------------------------------------------------------------------------
@@ -352,10 +359,14 @@ local function append(self, name, value, withSeq)
   local stream = self:GetStream(name)
   if withSeq then value.seq = stream.nextSeq end
   local records = stream.records
-  records[#records + 1] = value
+  local count = #records + 1
+  records[count] = value
   stream.nextSeq = stream.nextSeq + 1
-  if #records > def.cap * 1.1 then trim(stream, def.cap, name, def) end
-  self:WarnIfNearlyFull(name, #records, def.cap)
+  if count > def.cap * 1.1 then
+    trim(stream, def.cap, name, def)
+    count = #records
+  end
+  self:WarnIfNearlyFull(name, count, def.cap)
 end
 
 -- Appends a record (table) and assigns its seq. Returns the record.
