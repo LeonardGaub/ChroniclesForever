@@ -179,3 +179,33 @@ def test_waiting_map_pictures_are_sent_a_share_each_frame_nearest_first(app, mon
     batch.lost(base)                                          # its texture was let go: ahead again
     batch.lost(near)
     assert list(batch.ahead) == [base] and list(batch.loading) == [near] and not near.ready and ready[-1] == "near"
+
+
+def test_map_view_fits_the_cards_memory():
+    assert cinematic_gl.fit(12288, 7000) == (8, 900)     # a big card keeps everything
+    assert cinematic_gl.fit(12288, 1200) == (8, 400)     # ... but takes at most a third of what is free
+    assert cinematic_gl.fit(6144, None) == (4, 512)      # a mid card: 4x multisampling, fewer textures
+    assert cinematic_gl.fit(None, None) == (4, 320)      # unknown memory counts as the smallest
+    assert cinematic_gl.fit(2048, 300) == (4, 256)       # never below 256 MB of textures
+
+
+def test_cinematic_log_records_ticks_and_events(app, tmp_path, monkeypatch):
+    from forever_chronicle.ui import cinematic_log
+    monkeypatch.setenv("FOREVER_CHRONICLE_HOME", str(tmp_path))
+    from PySide6.QtWidgets import QWidget
+    window = QWidget()
+    window.view = SimpleNamespace(gpu=False, viewport=lambda: window)
+    window.t, window.view_map, window.speed = 100.0, maps.WORLD, 4
+    log = cinematic_log.CinemaLog(window)
+    log.sizes("shown")
+    log.tick(0.4)
+    log.second_at -= 2
+    log.tick(0.016)
+    log.write("map world")
+    log.close()
+    text = (tmp_path / "logs" / "cinematic.log").read_text(encoding="utf-8")
+    assert "drawing: processor" in text and "screen " in text
+    assert "long tick 400 ms" in text and "ticks 2, slowest 400 ms" in text
+    assert "map world" in text and "closed" in text
+    cinematic_log.CinemaLog(window).close()                  # the one before is kept
+    assert (tmp_path / "logs" / "cinematic.prev.log").exists()

@@ -99,6 +99,7 @@ from . import cinematic_gl, icons, motion, theme, world_art
 from .world_art import WorldArt
 from .cinematic_credits import CreditsOverlay
 from .cinematic_hud import XpBar
+from .cinematic_log import CinemaLog
 from .cinematic_fx import (ARCANE_COLOR, FADE_SECONDS, GHOST_COLOR, AchievementToast, CinemaFrame, CinemaView,
                            CloudCover, CompanionItem, LEFT, MarkerItem, PhotoOverlay, Pin, PinsItem, RIGHT, RouteItem,
                            SideShots, SIDE_WIDTH, SkyItem, TitleCard, clamp,
@@ -577,6 +578,9 @@ class CinematicWindow(QWidget):
         # The window's map is drawn by the graphics card where it can be (the video export draws it as before).
         self.view = CinemaView(self, gpu=not exporting and ctx.config.flag("cine_gpu") and cinematic_gl.available())
         self.tick_ms = GPU_TICK_MS if self.view.gpu else TICK_MS
+        self.diag = CinemaLog(self) if not exporting else None     # logs/cinematic.log (problems on other PCs)
+        if self.diag is not None and self.view.gpu:
+            self.view.viewport().frameSwapped.connect(self.diag.swapped)
         stage = self.overlays = self.view.overlay_stage(self)   # the overlays' parent (the window, or drawn in)
         self.view.setScene(QGraphicsScene(self.view))
         self.view.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
@@ -725,6 +729,12 @@ class CinematicWindow(QWidget):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        if self.diag is not None:
+            self.diag.sizes("shown")
+            handle = self.windowHandle()
+            if handle is not None and not getattr(self, "_diag_screen", False):
+                self._diag_screen = True
+                handle.screenChanged.connect(lambda *_: self.diag.sizes("moved to another screen"))
         self.view.show_stage()
         self._layout()
         self._apply_zoom()
@@ -737,6 +747,8 @@ class CinematicWindow(QWidget):
 
     def closeEvent(self, event) -> None:
         self.timer.stop()
+        if self.diag is not None:
+            self.diag.close()
         self.sound.music.stop()
         self.sound.ambience.want(None)
         self.sound.wind.want(None)
@@ -747,6 +759,8 @@ class CinematicWindow(QWidget):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        if self.diag is not None:
+            self.diag.sizes("resized")
         self._layout()
         self._apply_zoom()
 
@@ -972,7 +986,10 @@ class CinematicWindow(QWidget):
 
     def _tick(self) -> None:
         self.tick_at = time.perf_counter()
-        dt = min(0.1, self.clock.restart() / 1000) if self.clock.isValid() else self.tick_ms / 1000
+        raw = self.clock.restart() / 1000 if self.clock.isValid() else self.tick_ms / 1000
+        if self.diag is not None:
+            self.diag.tick(raw)
+        dt = min(0.1, raw)
         self.advance(dt)
 
     def _route_painted(self) -> None:
@@ -1576,6 +1593,8 @@ class CinematicWindow(QWidget):
 
     def _switch_map(self, view: int, fade: bool = True) -> None:
         """Shows a map of its own, for a place the seamless world map does not show (fade: in from black)."""
+        if self.diag is not None:
+            self.diag.write(f"map {view}")
         scene = self._reset_scene()
         self.view_map = view
         self.view.set_world_rect(QRectF(0, 0, W, H))
@@ -1642,6 +1661,8 @@ class CinematicWindow(QWidget):
     def _show_world(self, fade: bool = True) -> None:
         """Shows the seamless world map: every zone at once, the route and pins of the whole range on it
         (fade: in from black)."""
+        if self.diag is not None:
+            self.diag.write("map world")
         scene = self._reset_scene()
         self.view_map = maps.WORLD
         self.zone_now = None
@@ -2040,7 +2061,13 @@ class CinematicWindow(QWidget):
     # -- zone changes ----------------------------------------------------------------------
 
     def _take_snapshot(self) -> None:
-        self.snapshot.setPixmap(self.view.picture())
+        began = time.perf_counter()
+        picture = self.view.picture()
+        if self.diag is not None:
+            self.diag.write(f"crossfade picture {picture.width()}x{picture.height()} px "
+                            f"(scaling {picture.devicePixelRatioF():g}) in {(time.perf_counter() - began) * 1000:.0f} ms")
+            self.diag.sizes("  with")
+        self.snapshot.setPixmap(picture)
         self.snapshot.setGeometry(self.view.geometry())
         self.snapshot_age = 0.0
         self.snapshot_effect.setOpacity(1.0)

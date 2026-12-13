@@ -40,8 +40,8 @@ try:
 except ImportError:                                 # (optional for the app; without it the processor draws)
     np = None
 
-SAMPLES = int(os.environ.get("FC_GL_SAMPLES", "8"))               # multisampling of the map view (smooth route edges)
-TEXTURE_BUDGET = 900 << 20 # bytes of map textures kept; beyond it the least recently drawn go first ...
+SAMPLES = 8                # multisampling of the map view (smooth route edges); fitted to the card (_fit_card)
+TEXTURE_BUDGET = 900 << 20 # bytes of map textures kept; beyond it the least recently drawn go first (fitted too) ...
 TEXTURE_IDLE = 600         # ... and any not drawn for this many frames
 MIP_BIAS = -0.5            # map pictures a little sharper than plain mipmapping (as crisp as QPainter's drawing)
 SEND_RATE = int(os.environ.get("FC_GL_SEND", "60")) << 20   # bytes a second of waiting map pictures sent to the
@@ -56,8 +56,19 @@ GL_ZERO, GL_ONE, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_DST_COLOR = 0, 1, 0x03
 GL_DEPTH_BUFFER_BIT, GL_COLOR_BUFFER_BIT = 0x0100, 0x4000
 GL_TEXTURE0, GL_TEXTURE_2D = 0x84C0, 0x0DE1
 GL_READ_FRAMEBUFFER, GL_DRAW_FRAMEBUFFER, GL_NEAREST = 0x8CA8, 0x8CA9, 0x2600
+GL_VENDOR, GL_RENDERER, GL_VERSION = 0x1F00, 0x1F01, 0x1F02
+GL_NVX_TOTAL_KB, GL_NVX_FREE_KB = 0x9048, 0x9049      # GL_NVX_gpu_memory_info (NVIDIA)
+GL_ATI_TEXTURE_FREE_KB = 0x87FC                       # GL_ATI_meminfo (AMD): free memory for textures
+
+# The card's memory decides how much the map view takes of it (2026-12-13: on a friend's PC at 4K the picture shrank
+# to a third with the rest black, and froze on an older frame for seconds; the map view at 4K took about 1.5 GB:
+# 8x multisampled colour and depth 530 MB, 900 MB of map textures, the finished frame and the spirit world's copy).
+# (total MB of the card from at least, samples, texture MB); a card of unknown memory counts as the smallest.
+CARD_TIERS = ((7000, 8, 900), (3500, 4, 512), (0, 4, 320))
+FREE_SHARE = 3             # ... and the textures take at most a third of the memory free when the cinematic opens
 
 _available: bool | None = None
+card: dict = {}            # what the probe found: vendor, renderer, version, total_mb, free_mb, samples, budget_mb
 
 
 def available() -> bool:
@@ -82,10 +93,95 @@ def _probe() -> bool:
         if not context.makeCurrent(surface):
             return False
         version = context.format().version()
+        ok = tuple(version) >= (3, 3) and not context.isOpenGLES()
+        if ok:
+            _fit_card(context)
         context.doneCurrent()
-        return tuple(version) >= (3, 3) and not context.isOpenGLES()
+        return ok
     except Exception:
         return False
+
+
+def card_memory(context: QOpenGLContext) -> tuple[int | None, int | None]:
+    """(total, free) MB of the graphics card's own memory, None where the driver does not tell (context current).
+    NVIDIA tells both; AMD tells what is free (the total then comes from Windows); Intel neither but Windows."""
+    gl = context.functions()
+    total = None
+    try:
+        if context.hasExtension(b"GL_NVX_gpu_memory_info"):
+            total = gl.glGetIntegerv(GL_NVX_TOTAL_KB) // 1024
+    except Exception:
+        pass
+    if total is None or total <= 0:
+        total = _windows_card_memory(str(gl.glGetString(GL_RENDERER) or ""))
+    return (total if total and total > 0 else None), free_memory(context)
+
+
+def free_memory(context: QOpenGLContext) -> int | None:
+    """MB of the card's memory free now, where the driver tells (NVIDIA, AMD; context current)."""
+    gl = context.functions()
+    try:
+        if context.hasExtension(b"GL_NVX_gpu_memory_info"):
+            return gl.glGetIntegerv(GL_NVX_FREE_KB) // 1024
+        if context.hasExtension(b"GL_ATI_meminfo"):
+            value = gl.glGetIntegerv(GL_ATI_TEXTURE_FREE_KB)
+            return (value[0] if isinstance(value, (list, tuple)) else value) // 1024
+    except Exception:
+        pass
+    return None
+
+
+def _windows_card_memory(renderer: str) -> int | None:
+    """MB of the card whose name the renderer string starts with, as Windows' display drivers list it."""
+    try:
+        import winreg
+    except ImportError:
+        return None
+    key_path = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+    found: list[tuple[str, int]] = []
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key_path) as root:
+            for i in range(32):
+                try:
+                    with winreg.OpenKey(root, f"{i:04d}") as sub:
+                        name = str(winreg.QueryValueEx(sub, "DriverDesc")[0])
+                        try:
+                            size = int(winreg.QueryValueEx(sub, "HardwareInformation.qwMemorySize")[0])
+                        except OSError:
+                            raw = winreg.QueryValueEx(sub, "HardwareInformation.MemorySize")[0]
+                            size = int.from_bytes(raw, "little") if isinstance(raw, bytes) else int(raw)
+                        found.append((name, size >> 20))
+                except OSError:
+                    continue
+    except OSError:
+        return None
+    wanted = renderer.lower()
+    for name, size in found:
+        if name and name.lower() in wanted:
+            return size
+    return found[0][1] if len(found) == 1 else None
+
+
+def fit(total_mb: int | None, free_mb: int | None) -> tuple[int, int]:
+    """(samples, texture budget MB) for a card of total_mb with free_mb free (None: not known)."""
+    _, samples, budget = next(t for t in CARD_TIERS if (total_mb or 0) >= t[0])
+    if free_mb is not None:
+        budget = min(budget, max(256, free_mb // FREE_SHARE))
+    return samples, budget
+
+
+def _fit_card(context: QOpenGLContext) -> None:
+    """Multisampling and texture budget for this card (FC_GL_SAMPLES / FC_GL_BUDGET_MB set them by hand)."""
+    global SAMPLES, TEXTURE_BUDGET
+    gl = context.functions()
+    total, free = card_memory(context)
+    samples, budget = fit(total, free)
+    samples = int(os.environ.get("FC_GL_SAMPLES", samples))
+    budget = int(os.environ.get("FC_GL_BUDGET_MB", budget))
+    SAMPLES, TEXTURE_BUDGET = samples, budget << 20
+    card.update(vendor=str(gl.glGetString(GL_VENDOR)), renderer=str(gl.glGetString(GL_RENDERER)),
+                version=str(gl.glGetString(GL_VERSION)), total_mb=total, free_mb=free, samples=samples,
+                budget_mb=budget)
 
 
 def surface_format() -> QSurfaceFormat:
@@ -278,6 +374,7 @@ class _Resources:
         self.context = context
         self.gl = context.extraFunctions()
         self.frame = 0
+        self.free_mb: int | None = None       # the card's free memory, read every 30 frames (diagnostics)
 
         def program(vs: str, fs: str) -> QOpenGLShaderProgram:
             p = QOpenGLShaderProgram()
@@ -390,6 +487,7 @@ class _Resources:
             self.trash.pop().destroy()
         if self.frame % 30:
             return
+        self.free_mb = free_memory(self.context)
         old = [(self._last(e), k) for k, e in self.textures.items() if self.frame - self._last(e) > TEXTURE_IDLE]
         if self.texture_bytes > TEXTURE_BUDGET:
             old = sorted((e[1], k) for k, e in self.textures.items() if self.frame - e[1] > 2)
@@ -902,6 +1000,13 @@ class RouteGL:
             buffers = res.routes.pop(id(self), None)
             if buffers is not None:
                 res.trash.append(buffers)
+
+
+def stats() -> dict:
+    """The map view's use of the card now (diagnostics): texture MB and count, free MB of the card."""
+    for res in _resources.values():
+        return {"textures_mb": res.texture_bytes >> 20, "textures": len(res.textures), "free_mb": res.free_mb}
+    return {}
 
 
 def new_frame(painter: QPainter) -> None:

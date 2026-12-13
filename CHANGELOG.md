@@ -27,6 +27,11 @@ then turn "Unreleased" into the uploaded version and date.
 - Route points recorded in the same second are stored correctly: some teleports and hearthstones had lost their
   mark, and such a point showed the earlier of the two places. Existing routes repair themselves at the next
   import after you played, or when you import by hand on the Import page.
+- Cinematic mode on graphics cards with less memory: the map view now asks the card how much memory it has and
+  takes less of it on smaller cards (softer edge smoothing, fewer map pictures kept). At 4K it took about 1.5 GB,
+  which could shrink the picture to part of the screen or freeze it on an older frame for seconds.
+- The cinematic mode writes a diagnostics log (`logs/cinematic.log` in the app's data folder): graphics card,
+  screens and scaling, frames per second and slow moments. Send it along when the replay misbehaves.
 
 - Cinema: level-up screenshots stop the replay again and show large in the middle; all other screenshots land
   in two bigger columns at the left and right edges while the journey goes on. In the settings you choose
