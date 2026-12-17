@@ -8,6 +8,7 @@ map is the place to browse the route, the desktop app plays it back.
   levels, quests and deaths, and its first screenshot. Selecting chapters lights their route up on the banner
   (the rest stays dim); a double-click or Enter plays them. Several chosen together (Ctrl/Shift) play as one,
   from the first one's start to the last one's end.
+- On a friend's character, "Rennen" races it against one of mine (ui/cinematic_race.py, docs/Race_Mode.md).
 - The cinematic mode itself opens in full screen and starts with its own title over the world (ui/cinematic.py).
 """
 
@@ -401,9 +402,13 @@ class CinemaPage(Page):
         self.play_chosen.clicked.connect(self.play_selected)
         self.video_chosen = QPushButton()
         self.video_chosen.clicked.connect(lambda: self._export(self.selected_span()))
+        self.race_button = QPushButton()            # a friend's character: race it (ui/cinematic_race.py)
+        self.race_button.clicked.connect(self.race)
+        self.race_button.hide()
         bar.addWidget(self.heading)
         bar.addWidget(self.hint, 0, Qt.AlignmentFlag.AlignBottom)
         bar.addStretch(1)
+        bar.addWidget(self.race_button)
         bar.addWidget(self.play_chosen)
         bar.addWidget(self.video_chosen)
         body.addLayout(bar)
@@ -432,6 +437,9 @@ class CinemaPage(Page):
         self.list.clear()
         repo = self.ctx.repo
         char = repo.character(self.character_id) if self.character_id else None
+        self.race_button.setText(tr("race.button"))
+        self.race_button.setToolTip(tr("race.button_tip"))
+        self.race_button.setVisible(bool(char and char.is_friend))
         self.route = Route.cached(repo, self.character_id) if self.character_id else None
         if not self.route:
             self.chapters = []
@@ -507,6 +515,13 @@ class CinemaPage(Page):
         if span is None or not self.character_id:
             return None
         return open_cinematic(self.ctx, self.character_id, span[0], span[1])
+
+    def race(self):
+        """This friend's character against one of mine (asks which, and the levels)."""
+        from ..cinematic_race import start_race
+        if not self.character_id:
+            return None
+        return start_race(self, self.ctx, self.character_id)
 
     def _export(self, span: tuple[int, int] | None) -> None:
         from ..cinematic_export import ExportDialog

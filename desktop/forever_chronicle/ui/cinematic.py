@@ -439,10 +439,13 @@ def _faded(widget: QWidget) -> QGraphicsOpacityEffect:
 
 class CinematicWindow(QWidget):
     def __init__(self, ctx, character_id: str, start: int, end: int, speed: int = 4, colors: str = "level",
-                 sound=None, exporting: bool = False, still: str | None = None):
+                 sound=None, exporting: bool = False, still: str | None = None, driven: bool = False):
         """sound: what plays the music and effects (default ctx.sound; the video export passes its recorder).
         exporting: driven frame by frame off screen, without controls or a timer of its own.
-        still: how standstills play (STILL_MODES; default: the choice kept in the settings)."""
+        still: how standstills play (STILL_MODES; default: the choice kept in the settings).
+        driven: one half of a race (ui/cinematic_race.py): the race window ticks it and sets the moment it plays
+        to (race_target); it never pauses or holds on its own, shows every screenshot at the side, has no controls,
+        music, ambience, end title or credits, and its top bar names only the character and the level."""
         super().__init__(None, Qt.WindowType.Window)
         self.setWindowTitle(tr("cine.title"))
         # Black for its children as before; the window itself paints nothing: the map view covers all of it (and
@@ -455,6 +458,8 @@ class CinematicWindow(QWidget):
         self.ctx = ctx
         self.character_id = character_id
         self.exporting = exporting
+        self.driven = driven
+        self.race_target = float(start)     # driven: the moment the race clock has reached
         repo = ctx.repo
         self.sound = sound or ctx.sound
         self.route = Route.load(repo, character_id)
@@ -490,7 +495,7 @@ class CinematicWindow(QWidget):
         # Battlegrounds and arenas: jumped over, only their result is shown (addon 0.16.0).
         self.match_spans = match_spans(events, self.route, self.start, self.end)
         self.match_starts = [a for a, _, _ in self.match_spans]
-        mode = still or ctx.config.extra.get("cine_still")
+        mode = "normal" if driven else still or ctx.config.extra.get("cine_still")
         self.still_mode = mode if mode in STILL_MODES else "fast"
         self.t = float(self.route.next_time_after(start - 1) or start)
         self.rendered_t = self.t            # the moment of the last picture (teleports crossed since then fly)
@@ -524,7 +529,7 @@ class CinematicWindow(QWidget):
         self.frame_dt = 0.0                 # real time of the current step (camera smoothing)
         self.hold = 0.0                     # real seconds the replay waits (at a death)
         self.daylight = ctx.config.flag("cine_daylight")
-        self.credits_on = ctx.config.flag("cine_credits")
+        self.credits_on = ctx.config.flag("cine_credits") and not driven
         self.sky: SkyItem | None = None
         self.light = daylight.light_at(self.t) if self.daylight else daylight.DAY   # the time of day (smoothed)
         self.credits: CreditsOverlay | None = None
@@ -543,14 +548,14 @@ class CinematicWindow(QWidget):
         # Adventure music: the files of the range's chapters come out of the game in the background (the export
         # takes them first); until a chapter's files are there, the music playing goes on. ("zone" is the
         # option's value from when the music followed the zone.)
-        self.adventure_music = ctx.config.extra.get("cine_music", "zone") == "zone"
+        self.adventure_music = ctx.config.extra.get("cine_music", "zone") == "zone" and not driven
         self.music_now: tuple[Path, ...] | None = None
         first, last = (zone_music.chapter(self.levels.at(t)) for t in (self.start, self.end))
         chapters = range(first, last + 1)
         music_files = list(dict.fromkeys(
             f for c in chapters for f in zone_music.adventure_file_ids(c, self.race))) if self.adventure_music else []
         # The zones' ambience (day and night) the same way.
-        self.ambience_on = ctx.config.flag("cine_ambience")
+        self.ambience_on = ctx.config.flag("cine_ambience") and not driven
         self.ambience_now: tuple[Path, ...] | None = None     # playing
         self.ambience_next: tuple[Path, ...] | None = None    # wanted, for ambience_wait seconds
         self.ambience_wait = 0.0
@@ -610,7 +615,7 @@ class CinematicWindow(QWidget):
         self.frame = CinemaFrame(stage)
         # Screenshots: the big kinds large in the middle while the replay pauses, the others in the columns at the
         # sides while it goes on.
-        self.big = big_kinds(ctx.config.extra)
+        self.big = frozenset() if driven else big_kinds(ctx.config.extra)   # a race never pauses
         self.side = SideShots(stage)
         self.side_queue: list[Cue] = []     # pictures waiting to land (a burst lands SIDE_GAP apart)
         self.side_gap = SIDE_GAP            # real seconds since the last one landed
@@ -628,6 +633,9 @@ class CinematicWindow(QWidget):
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.xp_bar = XpBar(stage)
         self.caption_effects = [_faded(self.caption), _faded(self.place), _faded(self.xp_bar)]
+        if driven:                          # a race's half: name and level only
+            self.place.hide()
+            self.xp_bar.hide()
 
         self.toasts: list[AchievementToast] = []
         self.title = TitleCard(stage)
@@ -728,7 +736,7 @@ class CinematicWindow(QWidget):
         self.view.show_stage()
         self._layout()
         self._apply_zoom()
-        if not self.timer.isActive() and not self.clock.isValid():
+        if not self.timer.isActive() and not self.clock.isValid() and not self.driven:
             if not self.exporting:
                 self.start_playback()
             self.music_now = self._wanted_music()
@@ -737,9 +745,10 @@ class CinematicWindow(QWidget):
 
     def closeEvent(self, event) -> None:
         self.timer.stop()
-        self.sound.music.stop()
-        self.sound.ambience.want(None)
-        self.sound.wind.want(None)
+        if not self.driven:                 # (the race window has the music)
+            self.sound.music.stop()
+            self.sound.ambience.want(None)
+            self.sound.wind.want(None)
         for route_item in [self.route_item] + [kept[0] for kept in self._kept.values()]:
             if route_item is not None:
                 route_item.release()                # (its layers' pictures are large)
@@ -816,6 +825,9 @@ class CinematicWindow(QWidget):
     # -- keys ------------------------------------------------------------------------------
 
     def keyPressEvent(self, event) -> None:
+        if self.driven:
+            event.ignore()                  # the race window's keys
+            return
         key = event.key()
         if key == Qt.Key.Key_Escape:
             self.close()
@@ -945,6 +957,8 @@ class CinematicWindow(QWidget):
 
     def wake_controls(self) -> None:
         """Shows the controls (and the mouse pointer) again; they fade out after CONTROLS_IDLE seconds."""
+        if self.driven:
+            return                          # (the race window's controls)
         self.controls_idle = 0.0
         if not self.controls.isVisible():
             self.controls.show()
@@ -1031,14 +1045,19 @@ class CinematicWindow(QWidget):
         self._update_zone_share(dt)
         before = self.t
         flight = self._flight_at(self.t)
-        if flight is not None:
+        if self.driven:
+            # A race's half plays to where the race clock stands (after a flight across the world map it catches
+            # up at once).
+            t = max(self.t, min(self.end, self.race_target))
+        elif flight is not None:
             flown = FLIGHT_SPEED * self.speed / FLIGHT_AT * dt * self.pace(flight)   # world map pixels
             t = flight.time_at(flight.distance_at(self.t) + flown)
         else:
             t = self.t + self.speed * BASE_SPEED * dt * self.pace()
-        t = self._skip_gap(t)
-        t = self._skip_still(t)
-        t = self._skip_match(t)
+        if not self.driven:
+            t = self._skip_gap(t)
+            t = self._skip_still(t)
+            t = self._skip_match(t)
         while self.cue_index < len(self.cues) and self.cues[self.cue_index].time <= t:
             cue = self.cues[self.cue_index]
             self.cue_index += 1
@@ -1055,7 +1074,7 @@ class CinematicWindow(QWidget):
                     self._show_photo(cue)
                 break
             self._show_cue(cue)
-            if cue.event_type == "player_died":
+            if cue.event_type == "player_died" and not self.driven:
                 t = max(self.t, cue.time)  # hold right there
                 break
         if t >= self.end:
@@ -1939,6 +1958,8 @@ class CinematicWindow(QWidget):
     def _finish(self) -> None:
         """The replay has reached its end: the credits roll (or the end title shows with the playing time)."""
         self._sync_controls()
+        if self.driven:
+            return                                  # the race window shows the result
         self.side_queue.clear()
         self._side_pictures.clear()
         self.side.fade_all()                        # the credits show their own pictures
@@ -2207,7 +2228,8 @@ class CinematicWindow(QWidget):
             self.title.show_text(self.char_name or tr("cine.banner.player_died"), DEATH_SECONDS,
                                  heading=tr("cine.banner.player_died"),
                                  subtitle="  ·  ".join(p for p in (cue.cause, cue.place) if p), tone="death")
-            self.hold = DEATH_HOLD
+            if not self.driven:             # (a race goes on)
+                self.hold = DEATH_HOLD
             self.ramp = 0.0
             if self.sound.play("death"):
                 self.sound.music.duck(DEATH_HOLD + 1.5)
@@ -2230,7 +2252,7 @@ class CinematicWindow(QWidget):
         """Where, and the playing time since the level before (breaks left out)."""
         parts = [cue.place] if cue.place else []
         i = bisect.bisect_left(self.levels.times, cue.time)
-        if i > 0:
+        if i > 0 and not self.driven:       # (a race's half is narrow, and its clock says it)
             took = played_time(self.route, self.levels.times[i - 1], cue.time)
             if took >= 60:
                 parts.append(tr("cine.level_took", time=format_duration(took), level=self.levels.levels[i - 1]))
@@ -2339,6 +2361,8 @@ class CinematicWindow(QWidget):
 
     def _clicked(self, pos: QPointF) -> None:
         """A click on a side picture pauses and shows it large in the middle; another click goes on."""
+        if self.driven:
+            return                          # a race never pauses one half
         if self.enlarged:
             self._close_enlarged()
             return
