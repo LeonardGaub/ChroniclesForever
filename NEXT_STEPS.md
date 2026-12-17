@@ -33,6 +33,10 @@ were written at the time (older entries may describe things that changed later).
   sichern" (F5); "Aus der Cloud wiederherstellen …" brings copies back, and a banner says when my other PC has
   newer addon data. Every other player folder in the cloud is a friend, shown in the desktop app only. Cloud folder
   and name are set on the Import page (taken over from the old sync on first start).
+- Race mode (2026-12-11, branch `race-mode`, docs/Race_Mode.md): on a friend's character the Kino page's
+  "Rennen" races it against one of mine over shared levels, split screen on one played-time clock, with a result
+  screen (ui/cinematic_race.py, domain/race.py; the halves are CinematicWindow in driven mode). Not yet tried on
+  a real screen: the frame rate with two GPU map views at once is unmeasured. Video export of a race: later.
 - Tests: `tests/addon` (`npm test`: queue tests and phases 1-15, writes the fixtures) first, then `desktop`
   (`pytest`). All pass.
 

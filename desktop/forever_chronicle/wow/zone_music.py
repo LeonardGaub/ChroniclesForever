@@ -9,6 +9,7 @@ files themselves.
   after the last theme they start again. Chapters are long in the first levels and get shorter later, where a
   level takes much longer to play. With a known race every other chapter is a theme of its people's lands
   (RACE_THEMES: the undead get Tirisfal, the Plaguelands and Felwood), starting with the first chapter.
+- Race mode (ui/cinematic_race.py): the battlegrounds' music (PVP_INSTANCES, pvp_file_ids).
 - The files (MP3 music, OGG ambience) come out of the player's own install when needed (extract_missing) into
   %APPDATA%\\ForeverChronicle\\music\\<fileDataID>.mp3 (or .ogg). Needs numpy (wow/casc.py); without it, or
   without the game, the cinematic mode plays the built-in theme instead, and no ambience.
@@ -42,6 +43,8 @@ RACE_THEMES = {
 }
 # The levels a new chapter (the next theme) begins at: every 7 levels at first, every 3 at the end.
 CHAPTER_LEVELS = (1, 8, 15, 21, 27, 32, 37, 41, 45, 49, 52, 55, 58)
+# The battlegrounds (instance map IDs) whose music plays in the race mode: Warsong Gulch, Arathi Basin, Alterac Valley.
+PVP_INSTANCES = (489, 529, 30)
 
 _failed: set[int] = set()         # not readable from the game files (this session): not tried again
 
@@ -75,6 +78,12 @@ def ambience_file_ids(map_id: int | None, instance_id: int | None = None, night:
     if found is None and map_id is not None:
         found = data.get("zones", {}).get(str(map_id))
     return tuple(found["night" if night else "day"]) if found else ()
+
+
+def pvp_file_ids() -> tuple[int, ...]:
+    """The battlegrounds' music (PVP_INSTANCES), each file once: the race mode plays it."""
+    found = (entry(None, i) for i in PVP_INSTANCES)
+    return tuple(dict.fromkeys(f for e in found if e for f in e["day"]))
 
 
 def chapter(level: int | None) -> int:
